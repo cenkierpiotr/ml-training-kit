@@ -38,7 +38,7 @@ bash scripts/install.sh
 
 ```bash
 # 2. Instalacja jako plugin Claude Code (2.1.275+)
-/plugin install ml-training-kit --marketplace twoj-github-user/ml-training-kit
+/plugin install ml-training-kit --marketplace cenkierpiotr/ml-training-kit
 ```
 
 ```bash

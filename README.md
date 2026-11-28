@@ -1,118 +1,121 @@
 # ml-training-kit
 
-Plugin do Claude Code, który uczy i prowadzi krok po kroku przez trening własnych modeli ML i LLM: od diagnozy sprzętu, wyboru metody i weryfikacji danych, przez planowanie konfiguracji i bezpieczny trening z atomowymi checkpointami, aż po ewaluację względem baseline i eksport gotowego modelu.
+Plugin do Claude Code, który uczy i prowadzi krok po kroku przez trening własnych modeli ML/LLM: od diagnozy sprzętu i wyboru metody, przez bramkę jakości danych i planowanie konfiguracji, po bezpieczny trening z atomowymi checkpointami, ewaluację i eksport gotowego modelu.
 
-## Dla kogo i jak zacząć
+## Problem i rozwiązanie
 
-Paczka jest zaprojektowana dla osób znających pracę z agentami w Claude Code, które zaczynają przygodę z trenowaniem własnych modeli. Nie musisz znać skilli ani bibliotek: wystarczy jedno główne wejście **`ml-guide`**, które samo dobiera kolejne etapy i persony w jednym z dwóch trybów:
+### Problem
 
-- **Tryb nauki**: tłumaczy pojęcia i sens każdego kroku przed jego wykonaniem (z pomocą [słowniczka](docs/glossary.md)).
-- **Tryb prowadzenia**: sprawnie przechodzi przez procedurę i pilnuje twardych bramek jakości, prywatności i kosztów.
+Coraz więcej osób sprawnie pracuje z agentami AI w Claude Code: pisze skille, komendy i pipeline'y. Ale gdy przychodzi moment na wytrenowanie własnego modelu, brakuje mapy. Pytań jest mnóstwo: LoRA czy QLoRA, Unsloth czy Axolotl, ile VRAM, jaki learning rate, kiedy SFT, a kiedy DPO. Konsekwencje bywają kosztowne:
 
-Testowana ścieżka uruchomieniowa obejmuje modele LLM (w tym lokalny przykład edukacyjny na CPU), klasyfikację tekstu na enkoderach, obrazy (`timm`, `MONAI`), tabele i sygnały. Karty metod i szablony spoza ścieżki LLM+CPU są oznaczone jako nieprzetestowane (szczegóły w `docs/verification-status.md`).
+- **Pieniądze za okno**: wynajem chmurowego GPU bez realnej potrzeby, bo nikt nie sprawdził, że prompting i RAG w tym przypadku wystarczą.
+- **Utrata pracy**: wielogodzinny trening pada po przerwaniu, bo zabrakło checkpointów albo zapis uciął się w połowie i zepsuł ostatni dobry stan.
+- **Wyciek danych**: dane wrażliwe przez nieuwagę trafiają do logów, narzędzi do trackingu albo do chmury bez podstawy prawnej.
+- **Trenowanie z rozpędu**: bardzo często trenowanie modelu to po prostu błąd, a najpierw trzeba poprawić dane albo dopracować prompty.
 
-## Instalacja i szybki start
+### Rozwiązanie
 
-### 1. Sklonuj repozytorium i zainstaluj środowisko Pythona
+Plugin prowadzi krok po kroku przez cały cykl życia własnego modelu: diagnoza sprzętu, dobór metody, bramka jakości danych, plan konfiguracji, trening z atomowymi checkpointami, ewaluacja i eksport. Twardo pilnuje bezpieczeństwa, kosztów i jakości danych. Mówi wprost, kiedy **NIE trenować** i kiedy **najpierw poprawić dane**. Główne wejście `ml-guide` orkiestruje pozostałe 10 skillów i 9 person w dwóch trybach: **tryb nauki** (tłumaczy pojęcia i sens każdego kroku przed jego wykonaniem, z pomocą słowniczka) i **tryb prowadzenia** (sprawnie przechodzi przez procedurę i pilnuje twardych bramek).
+
+## Co to jest i jak działa
+
+- **Co:** plugin do Claude Code, który zamienia niepewność w powtarzalny proces treningowy: katalog 96 metod w 13 rodzinach, twarda bramka jakości danych, planer konfiguracji i silnik treningowy z bezpiecznym wznowieniem.
+- **Po co:** żeby nie tracić pieniędzy na zbędne GPU, nie tracić godzin pracy przez brak checkpointów i nie narażać danych wrażliwych.
+- **Dlaczego:** większość porażek z własnymi modelami wynika z decyzji podjętych na starcie, nie z samego treningu. Dlatego paczka wymusza kolejność: najpierw sprawdź, czy trening w ogóle jest potrzebny, potem zabezpiecz dane, dopiero na końcu trenuj.
+- **Dla kogo:** dla osób znających pracę z agentami w Claude Code, które nigdy wcześniej nie trenowały modeli. Nie musisz znać skilli paczki ani bibliotek: wystarczy jedno główne wejście `ml-guide`, które samo dobiera kolejne etapy i persony. Testowana ścieżka uruchomieniowa obejmuje modele LLM (w tym lokalny przykład edukacyjny na CPU), klasyfikację tekstu na enkoderach, obrazy, tabele i sygnały.
+- **Jak działa:** w sesji Claude wywołujesz skill `ml-guide`. On prowadzi przez 5 kroków cyklu (opisanych niżej), w razie potrzeby delegując do wyspecjalizowanych skillów (diagnoza sprzętu, selektor metod, bramka danych, planer konfiguracji, trening, ewaluacja, budżet chmurowy) i person (mentor, architekt modeli, inżynier danych, inżynier treningu, detektyw od debugowania, recenzent ewaluacji, inżynier eksportu, kontroler kosztów, strażnik prywatności). Tryb nauki tłumaczy przed każdym krokiem, tryb prowadzenia skupia się na sprawnym wykonaniu.
+
+## Szybki start
+
+Trzy sposoby instalacji:
 
 ```bash
+# 1. Klonowanie repo i instalacja skryptem (venv + przypięte zależności)
 git clone <adres-repozytorium> ml-training-kit
 cd ml-training-kit
 bash scripts/install.sh
 ```
 
-Skrypt instaluje pakiet `mltk` z przypiętymi wersjami zależności z `pyproject.toml`.
-
-Alternatywnie zainstaluj plugin bezpośrednio z marketplace w Claude Code 2.1.275+:
-
 ```bash
+# 2. Instalacja jako plugin Claude Code (2.1.275+)
 /plugin install ml-training-kit --marketplace twoj-github-user/ml-training-kit
 ```
 
-### 2. Skonfiguruj zmienne środowiskowe (opcjonalnie)
-
 ```bash
-cp .env.example .env
-```
-
-Domyślnie telemetria, automatyczna wysyłka na Hugging Face Hub oraz budżet chmurowy są wyłączone (`HF_HUB_DISABLE_TELEMETRY=1`, `DO_NOT_TRACK=1`, `MLTK_AUTO_PUSH_TO_HUB=0`, `MLTK_CLOUD_BUDGET_LIMIT_USD=0`). Nigdy nie zapisuj kluczy API w repozytorium.
-
-### 3. Załaduj plugin w Claude Code
-
-```bash
+# 3. Uruchomienie z katalogu lokalnego bez instalacji
 claude --plugin-dir /sciezka/do/ml-training-kit
 ```
 
-Następnie w sesji wywołaj główny skill `ml-guide` (np. napisz: „Pomóż mi wytrenować własny model, zacznijmy w trybie nauki”).
-
-### 4. Pierwsze uruchomienie na własnej maszynie (działa nawet bez GPU)
+Po instalacji:
 
 ```bash
-mltk doctor
-mltk e2e --work-dir ./tmp_e2e_demo
+cp .env.example .env    # opcjonalnie; domyślnie telemetria i auto-push wyłączone
+mltk doctor             # diagnoza sprzętu: CPU, CUDA, ROCm, MPS, VRAM, RAM, dysk, pakiety
+mltk e2e --work-dir ./tmp_e2e_demo   # pełny deterministyczny przykład na CPU
 ```
 
-`mltk doctor` zdiagnozuje Twój sprzęt (CPU, NVIDIA CUDA, AMD ROCm, Apple Silicon MPS, VRAM, RAM, dysk i pakiety), a `mltk e2e` przeprowadzi pełny, deterministyczny przykład edukacyjny na CPU: bramka datasetu, baseline, smoke test, test „przerwij i wznów”, trening, ewaluacja względem baseline, eksport i test inferencji.
+`mltk e2e` przeprowadzi pełną ścieżkę end-to-end na małym modelu edukacyjnym na CPU: bramka datasetu, baseline, smoke test, test „przerwij i wznów”, trening, ewaluacja względem baseline, eksport i test inferencji. Bez płacenia za GPU zobaczysz, jak wygląda cały proces.
+
+W sesji Claude wystarczy napisać, np.: „Pomóż mi wytrenować własny model, zacznijmy w trybie nauki”.
 
 ## Cykl pracy w pięciu krokach
 
-1. **Diagnoza sprzętu**: `mltk doctor` rozpoznaje akcelerator (CUDA, ROCm, Apple MPS, sam CPU), realny budżet VRAM i pakiety. Na Apple Silicon szacuje pamięć współdzieloną jako ułamek RAM.
-2. **Dobór metody**: `mltk select` (skille `method-selector`, `model-selector`) sprawdza najpierw prompting i RAG, potem reguły z `catalog/decision_rules.yaml`. Może zwrócić „nie trenuj”, „najpierw popraw dane” albo konkretną metodę.
-3. **Bramka danych**: `mltk dataset-eval` weryfikuje schemat, braki, duplikaty, wycieki między podziałami, rozkład klas i wzorce PII; most PDF/OCR konwertuje dokumenty do formatu treningowego.
-4. **Plan i trening**: `mltk plan` dobiera konfigurację pod sprzęt, cel i czas (z jawną niepewnością i kolejnością reakcji na OOM), potem `mltk train` lub `scripts/train_ctl.sh` prowadzą trening z checkpointami i obsługą pauzy.
-5. **Ewaluacja i eksport**: `mltk export` scala adapter LoRA, zapisuje `safetensors` + tokenizer i testuje świeże wczytanie z inferencją; wynik porównywany z baseline.
+1. **Diagnoza sprzętu**: `mltk doctor` rozpoznaje akcelerator (CPU, NVIDIA CUDA, AMD ROCm, Apple Silicon MPS), realny budżet VRAM, RAM, dysk i pakiety. Na Apple Silicon szacuje pamięć współdzieloną jako ułamek RAM. Wynik to profil sprzętowy, z którego korzystają kolejne kroki.
+2. **Dobór metody**: `mltk select` najpierw sprawdza prompting i RAG (czy trening jest w ogóle potrzebny), potem reguły z `catalog/decision_rules.yaml` pod sprzęt, cel i dane. Może zwrócić „nie trenuj”, „najpierw popraw dane” albo konkretną metodę z katalogu. Obsługuje GPU CUDA/ROCm, Apple MPS i sam CPU, ma gałęzie dla małych kart (< 8 GB VRAM), klasyfikacji tekstu na enkoderach z PEFT, preferencji przy niskim VRAM, danych tabelarycznych, obrazów i sygnałów.
+3. **Bramka jakości danych**: `mltk dataset-eval` weryfikuje schemat, braki, duplikaty, bliskie duplikaty, wycieki między podziałami (także po zmianie wielkości liter/spacji), rozkład klas, długości i wzorce PII. Bez zielonego światła nie ma treningu.
+4. **Plan i trening**: `mltk plan` dobiera konfigurację pod sprzęt, cel, czas i profil (szybki test, zbalansowany, najlepsza jakość), z jawną niepewnością, kolejnością reakcji na OOM i ostrzeżeniem, że zmiana konfiguracji po OOM wymaga nowego katalogu biegu (fingerprint). Potem `mltk train` lub `scripts/train_ctl.sh` prowadzą trening z atomowymi checkpointami i obsługą pauzy.
+5. **Ewaluacja i eksport**: wynik porównywany z baseline; `mltk export` scala adapter LoRA, zapisuje `safetensors` + tokenizer i testuje świeże wczytanie z inferencją.
 
-## Co zawiera paczka
+## Katalog metod: 96 kart w 13 rodzinach
 
-### Główne komendy CLI (`mltk`)
+Każda karta w `catalog/methods.yaml` opisuje: kiedy używać, kiedy **nie** używać, format danych, podpowiedź wolumenu, wymagany sprzęt, narzędzie, metryki, częste błędy, źródło i status weryfikacji (przetestowane / szablon nieprzetestowany / tylko opis).
 
-- `mltk doctor` (`--json`): diagnoza sprzętu, akceleratorów i zainstalowanych pakietów.
-- `mltk catalog`: przegląd katalogu metod treningu (`catalog/methods.yaml`): 13 rodzin metod i statusy weryfikacji.
-- `mltk select`: dobór metody z reguł `catalog/decision_rules.yaml`. Obsługuje GPU CUDA/ROCm, Apple MPS i sam CPU (pole `accelerator`), ma gałęzie dla: małych kart (< 8 GB VRAM), klasyfikacji tekstu na enkoderach z PEFT (zamiast generatywnego SFT), preferencji przy niskim VRAM (SFT na `chosen` zamiast DPO), danych tabelarycznych, obrazów i sygnałów. Zawsze najpierw rozważa prompting i RAG.
-- `mltk dataset-eval`: twarda bramka jakości danych (schemat, braki, duplikaty, bliskie duplikaty, wycieki między podziałami, rozkład klas, długości, wzorce PII).
-- `mltk plan`: dobór konfiguracji pod sprzęt, cel, profil (`szybki test`, `zbalansowany`, `najlepsza jakość`), czas i budżet, z jawną informacją o niepewności, kolejnością reakcji na OOM i ostrzeżeniem, że zmiana konfiguracji po OOM wymaga nowego katalogu biegu (fingerprint).
-- `mltk train` i `mltk resume-test`: silnik treningowy z baseline, smoke testem, atomowymi checkpointami (retencja 3 ostatnich), obsługą `SIGTERM` (kod wyjścia `75`), znacznikiem `DONE` i twardą blokadą cichego restartu od zera (`ResumeError`).
-- `scripts/train_ctl.sh`: uruchamianie, status, pauza i wznawianie długich treningów w tle niezależnie od sesji Claude.
-- `mltk export`: scalenie adaptera LoRA, zapis `safetensors` + tokenizera i test świeżego wczytania z inferencją.
-- `mltk secret-scan`: skanowanie repozytorium pod kątem przypadkowo zapisanych sekretów.
+- **Adaptacja**: LoRA, QLoRA, DoRA, VeRA, LongLoRA, warianty LoRA (rsLoRA, LoRA+, PiSSA), full fine-tuning, zamrażanie warstw, prompt/prefix tuning, IA³, transfer learning, linear probing, adapters.
+- **Alignment**: SFT, DPO, IPO, KTO, ORPo, SimPO, RLHF (PPO), GRPO, RLVR, model nagrody, RLAIF, NEFTune.
+- **Efektywność**: destylacja, pruning, kwantyzacja, QAT, merge modeli, MoE.
+- **Frameworki**: Unsloth, Axolotl, TRL, LLaMA-Factory, `peft`, MLX, lm-eval, serwowanie (vLLM, llama.cpp, TGI), sędzia LLM.
+- **Schematy uczenia**: półnadzorowane, aktywne, curriculum, federated, differentially private, etykietowanie przez duży model, multi-task, continual, meta few-shot.
+- **Skalowanie**: DDP, FSDP, DeepSpeed ZeRO, mixed precision, gradient accumulation, gradient checkpointing, stabilność treningu, optymalizatory i schedulery.
+- **Typy modeli**: LLM, embeddings i rerankery, klasyfikatory, VLM, klasyfikacja/detekcja/segmentacja obrazów, dyfuzyjne, audio/mowa, szeregi czasowe i sygnały, tabele (GBDT), reinforcement learning.
+- **Ponadto**: pretraining (od zera, SSL, continued, rozszerzanie tokenizera), generative adversarial, metric learning, imitation, reasoning, alternatywy bez treningu (prompting, RAG).
 
-### Skille (11) i persony (9)
+## Skille, persony i CLI
 
-- **Główne wejście**: `ml-guide` (orkiestruje pozostałe 10 skilli: `hardware-doctor`, `method-selector`, `model-selector`, `dataset-builder`, `dataset-gate`, `config-planner`, `training-runner`, `training-debugger`, `evaluation-and-export`, `cloud-gpu-budget`).
-- **Persony (`agents/`)**: `ml-mentor`, `model-architect`, `data-engineer`, `training-engineer`, `debugging-detective`, `evaluation-reviewer`, `export-deployment-engineer`, `cloud-cost-controller`, `privacy-guardian`.
+**11 skilli**: `ml-guide` (główne wejście) + `hardware-doctor`, `method-selector`, `model-selector`, `dataset-builder`, `dataset-gate`, `config-planner`, `training-runner`, `training-debugger`, `evaluation-and-export`, `cloud-gpu-budget`.
 
-### Frameworki i narzędzia w katalogu metod
+**9 person**: `ml-mentor`, `model-architect`, `data-engineer`, `training-engineer`, `debugging-detective`, `evaluation-reviewer`, `export-deployment-engineer`, `cloud-cost-controller`, `privacy-guardian`.
 
-Rodzina `frameworks` w katalogu opisuje narzędzia, w których realnie uruchamia się trening: Unsloth, Axolotl, TRL, LLaMA-Factory i bibliotekę `peft` (karty wyjaśniają, kiedy wybrać które), MLX do treningu na Apple Silicon oraz lm-eval do standaryzowanej ewaluacji. Dopełnieniem są karty serwowania wytrenowanego modelu (vLLM, llama.cpp) i sędziego LLM oceniającego jakość odpowiedzi. Wszystkie mają status „tylko opis”: pomagają wybrać narzędzie, a szczegóły techniczne prowadzą szablony w `configs/` i skille.
+**Komendy CLI (`mltk`)**: `doctor`, `catalog`, `select`, `dataset-eval`, `plan`, `train`, `resume-test`, `export`, `secret-scan`.
 
-### Przykładowe zapytania (`examples/`)
-
-11 gotowych scenariuszy do skopiowania i dostosowania, po jednym pliku JSON na przypadek: fine-tuning QLoRA na 8-24 GB, pary preferencji (DPO i wariant małowolumowy), klasyfikacja tekstu, klasyfikacja obrazów, tabele, LoRA na CPU, Apple MPS, „nie trenuj” przy za mało danych oraz „nie wynajmuj GPU bez zgody i limitu”. Mapa scenariuszy i instrukcja: [examples/README.md](examples/README.md).
-
-### Konfiguracje MCP i kontrola kosztów
-
-- **MCP (`docs/mcp-setup.md`, `.mcp.json`)**: domyślnie Hugging Face MCP (`https://huggingface.co/mcp?login`) oraz lokalny MLflow MCP (`mlflow mcp run`, `mlflow[mcp]>=3.5.1`). Opcjonalnie udokumentowano W&B (`https://mcp.withwandb.com/mcp`) i RunPod (`https://mcp.runpod.io/`).
-- **Płatne GPU (`docs/cost-and-cloud-gpu.md`)**: wymagana jawna zgoda użytkownika oraz twardy limit kosztu przed wynajęciem instancji, kalibracja na smoke teście i obowiązkowe zatrzymywanie maszyny po zakończeniu lub pauzie.
+Przykładowe zapytania do selektora znajdziesz w `examples/` (11 gotowych scenariuszy JSON) z mapą w `examples/README.md`.
 
 ## Twarde zasady bezpieczeństwa treningu
 
-- **Atomowe checkpointy**: zapis przez plik tymczasowy z `fsync` i `os.replace`; przerwany zapis nigdy nie uszkodzi ostatniego dobrego stanu; osierocone pliki tymczasowe są sprzątane przy starcie.
+- **Atomowe checkpointy**: zapis przez plik tymczasowy z `fsync` i `os.replace`; przerwany zapis nigdy nie uszkodzi ostatniego dobrego stanu; retencja 3 ostatnich; osierocone pliki tymczasowe są sprzątane przy starcie.
 - **Pełny stan wznowienia**: wagi, optymalizator, scheduler, stany RNG (CPU i CUDA), pozycja w danych, najlepsza metryka, fingerprint danych i konfiguracji oraz wersja kodu trenera. Wznowienie weryfikuje zgodność fingerprintu i wersji; niezgodność kończy się `ResumeError`, nigdy cichym restartem od zera.
 - **Kontrola procesu**: `SIGTERM`/`SIGINT` pauzują trening (kod wyjścia `75`), plik `DONE` oznacza zakończenie; drugi sygnał w trakcie zapisu checkpointu jest ignorowany, żeby nie uszkodzić zapisu.
 - **Zmiana konfiguracji po OOM** (mniejszy batch, akumulacja, checkpointing, krótszy kontekst, mniejsza ranga LoRA) zmienia fingerprint: uruchom kontynuację w nowym katalogu `run_dir` albo świadomie zacznij od zera.
 
-## Prywatność i granice odpowiedzialności
+## Kontrola kosztów i chmura
 
-- Domyślnie używaj danych publicznych lub syntetycznych. Nie umieszczaj wrażliwych danych w logach, nazwach eksperymentów, checkpointach, serwerach MCP ani chmurze bez podstawy prawnej.
-- Wbudowany hook prywatności (`hooks/privacy-guard.py`, blokujący oczywiste odczyty katalogu `private_data/`) jest wyłącznie **dodatkowym zabezpieczeniem** i **nie stanowi gwarancji prawnej ani bezpieczeństwa**.
-- Paczka `ml-training-kit` nie wykonuje anonimizacji i **nie rozstrzyga podstawy prawnej RODO ani regulacji branżowych**.
+Wynajem płatnego GPU wymaga **jawnej zgody użytkownika** oraz **twardego limitu kosztu w USD** przed startem. Czas na instancji kalibruje się na smoke teście, a po zakończeniu lub pauzie instancja **musi** zostać zatrzymana. Szczegóły: `docs/cost-and-cloud-gpu.md`.
 
-## Dokumentacja szczegółowa
+## Prywatność
 
-- [Słowniczek pojęć treningu](docs/glossary.md)
-- [Przykłady zapytań do selektora](examples/README.md)
-- [Konfiguracja MCP i bezpieczeństwo](docs/mcp-setup.md)
+Domyślnie używaj danych publicznych lub syntetycznych. Nie umieszczaj wrażliwych danych w logach, nazwach eksperimentów, checkpointach, serwerach MCP ani chmurze bez podstawy prawnej. Wbudowany hook prywatności (blokujący oczywiste odczyty katalogu `private_data/`) jest wyłącznie **dodatkowym zabezpieczeniem** i **nie stanowi gwarancji prawnej ani bezpieczeństwa**. `mltk secret-scan` skanuje repozytorium pod kątem przypadkowo zapisanych kluczy. Paczka nie wykonuje anonimizacji i **nie rozstrzyga podstawy prawnej RODO ani regulacji branżowych**.
+
+## Uczciwość co do weryfikacji
+
+**Przetestowane** (88 testów automatycznych + żywe uruchomienia): pełna ścieżka CPU end-to-end, selektor reguł, bramka danych, planer, trener (w tym test „przerwij i wznów”), eksport z inferencją.
+
+**Nieprzetestowane lokalnie**: szablony treningu na GPU NVIDIA/AMD i Apple MPS (oparte na przypiętej dokumentacji; wymagają smoke testu i `mltk resume-test` na docelowym sprzęcie), moduł obrazów i tabel poza ścieżką LLM, zdalne MCP. Pełna tabela: `docs/verification-status.md`.
+
+## Dokumentacja i przykłady
+
+- [Słowniczek pojęć treningu](docs/glossary.md) - 39 haseł od podstaw uczenia po LoRA, QLoRA, GRPO i GGUF.
+- [Przykłady zapytań do selektora](examples/README.md) - 11 scenariuszy JSON: QLoRA na 8/24 GB, DPO, klasyfikacja tekstu, obrazy, tabele, LoRA na CPU, Apple MPS, „nie trenuj”, „nie wynajmuj GPU bez zgody”.
+- [Konfiguracja MCP i bezpieczeństwo](docs/mcp-setup.md) - Hugging Face MCP, lokalny MLflow MCP, opcjonalnie W&B i RunPod.
 - [Koszty i wynajem GPU w chmurze](docs/cost-and-cloud-gpu.md)
-- [Status weryfikacji (CPU vs nieprzetestowane ścieżki)](docs/verification-status.md)
+- [Status weryfikacji](docs/verification-status.md)
 
----
+Zacznij od `mltk doctor`.

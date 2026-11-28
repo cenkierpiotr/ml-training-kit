@@ -1,0 +1,18 @@
+{
+  "goal": "poprawa stylu odpowiedzi na podstawie par preferencji na słabej karcie",
+  "success_metric": "ocena sędziego LLM vs model bazowy",
+  "data_type": "llm",
+  "sample_count": 800,
+  "has_labels": true,
+  "label_type": "preference_pairs",
+  "hardware_vram_gb": 6,
+  "gpu_count": 1,
+  "time_hours": 4,
+  "budget_usd": 0,
+  "privacy_level": "public",
+  "license_constraint": "apache2",
+  "tried_prompting_or_rag": true,
+  "dataset_gate_status": "gotowy",
+  "target_model_params_b": 1.5,
+  "accelerator": "cuda"
+}

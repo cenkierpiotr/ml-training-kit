@@ -1,0 +1,1858 @@
+version: 1
+description: >
+  Katalog metod treningu modeli ML/LLM obejmujący 13 głównych rodzin metod
+  oraz alternatywy bez treningu. Status 'przetestowane' dotyczy wyłącznie
+  ścieżki zweryfikowanej lokalnie w teście E2E; pozostałe karty są jawnie
+  oznaczone jako 'szablon nieprzetestowany' lub 'tylko opis'.
+
+methods:
+  # =========================================================================
+  # 1. pretraining (Od zera i pretraining)
+  # =========================================================================
+  - id: from_scratch
+    name: "Trening od zera (pretraining)"
+    family: pretraining
+    when_to_use: "Gdy budujesz nową architekturę, masz ogromny unikalny korpus lub prowadzisz mały eksperyment edukacyjny bez wag bazowych."
+    when_not_to_use: "Gdy istnieje dobry model bazowy, który można zaadaptować przez transfer learning, LoRA lub QLoRA znacznie taniej."
+    data_format: "Surowe teksty (JSONL/Parquet), obrazy lub sygnały dzielone na bloki/tokeny bez etykiet zadaniowych."
+    data_volume_hint: "Dla użytecznego LLM: miliardy tokenów; dla celów edukacyjnych: 1-50 mln tokenów."
+    hardware: "Od pojedynczego GPU (mały model edukacyjny < 50M param.) do klastra wielowęzłowego (modele >= 1B)."
+    tool: "PyTorch, Hugging Face Transformers, Accelerate, Axolotl"
+    config_template: null
+    metrics:
+      - "perplexity (PPL)"
+      - "validation cross-entropy loss"
+      - "metryki zadań docelowych (downstream)"
+    common_errors:
+      - "Niestabilny trening i skoki loss (loss spikes) przez brak warmup lub zbyt wysoki learning rate."
+      - "Niedoszacowanie objętości danych (undertraining) względem liczby parametrów."
+    source: "Kaplan et al. / Hoffmann et al. (Chinchilla Scaling Laws); dokumentacja Hugging Face Transformers"
+    status: "tylko opis"
+
+  - id: ssl_masked
+    name: "Self-supervised: modelowanie maskowane (MLM / MAE)"
+    family: pretraining
+    when_to_use: "Gdy masz dużo nieetykietowanych tekstów lub obrazów i chcesz nauczyć silny enkoder reprezentacji."
+    when_not_to_use: "Gdy potrzebujesz generowania długich odpowiedzi tekstowych (lepsze modelowanie autoregresyjne)."
+    data_format: "Nieetykietowane dokumenty tekstowe (MLM) lub zbiory obrazów/patchy (MAE)."
+    data_volume_hint: "Dziesiątki tysięcy do milionów próbek bez etykiet."
+    hardware: "1-8 GPU z obsługą bf16 (od 16 GB VRAM w górę)."
+    tool: "PyTorch, Hugging Face Transformers, timm"
+    config_template: null
+    metrics:
+      - "masked token / patch reconstruction loss"
+      - "jakość linear probe na zadaniu docelowym"
+    common_errors:
+      - "Zbyt niski lub zbyt wysoki współczynnik maskowania osłabiający reprezentacje."
+      - "Brak osobnego zbioru walidacyjnego bez duplikatów."
+    source: "Devlin et al. (BERT, 2019); He et al. (Masked Autoencoders, 2022)"
+    status: "tylko opis"
+
+  - id: ssl_contrastive
+    name: "Self-supervised: uczenie kontrastowe (SimCLR / MoCo / CLIP)"
+    family: pretraining
+    when_to_use: "Gdy chcesz nauczyć reprezentacje rozróżniające podobieństwo bez ręcznych etykiet (obrazy, pary obraz-tekst, pary dokumentów)."
+    when_not_to_use: "Gdy masz bardzo mały batch size bez kolejki negatywów lub brakuje sensownych augmentacji zachowujących semantykę."
+    data_format: "Nieetykietowane obrazy z potokiem augmentacji lub pary pozytywne (np. obraz-opis)."
+    data_volume_hint: "Minimum 10 000+ nieetykietowanych próbek lub par."
+    hardware: "1-8 GPU (24-80 GB VRAM) ze względu na zapotrzebowanie na duże batche."
+    tool: "PyTorch, OpenCLIP, Lightly, Sentence-Transformers"
+    config_template: null
+    metrics:
+      - "contrastive loss (InfoNCE)"
+      - "Recall@K / zero-shot accuracy"
+      - "linear probe accuracy"
+    common_errors:
+      - "Augmentacje niszczące istotną cechę zadania (np. obrót zmieniający etykietę orientacji)."
+      - "Zapadanie się reprezentacji (representation collapse) przy błędnej temperaturze."
+    source: "Chen et al. (SimCLR, 2020); Radford et al. (CLIP, 2021)"
+    status: "tylko opis"
+
+  - id: ssl_autoregressive
+    name: "Self-supervised: modelowanie autoregresyjne (CLM)"
+    family: pretraining
+    when_to_use: "Gdy uczysz model przewidywania kolejnego tokenu w tekście, kodzie lub sekwencjach dyskretnych."
+    when_not_to_use: "Gdy zadanie wymaga dwukierunkowego enkodera do taniego wyszukiwania lub klasyfikacji bez generacji."
+    data_format: "Ciągły strumień dokumentów tekstowych (JSONL/Parquet) pakowany w okna kontekstowe."
+    data_volume_hint: "Setki milionów do miliardów tokenów dla pełnego pretrainingu."
+    hardware: "Co najmniej 1 GPU 24 GB VRAM (małe modele) do wielu GPU 80 GB (FSDP/DeepSpeed)."
+    tool: "PyTorch, Transformers, Axolotl, TRL"
+    config_template: null
+    metrics:
+      - "cross-entropy loss"
+      - "perplexity na zbiorze walidacyjnym"
+    common_errors:
+      - "Brak separatora końca dokumentu (EOS) powodujący sklejanie niepowiązanych tekstów."
+      - "Wyciek benchmarków lub powielone dokumenty w korpusie."
+    source: "Radford et al. (GPT-2/3); dokumentacja Hugging Face Causal LM"
+    status: "tylko opis"
+
+  - id: continued_pretraining
+    name: "Continued / domain pretraining"
+    family: pretraining
+    when_to_use: "Gdy chcesz zaadaptować gotowy LLM do nowego języka, żargonu technicznego lub dużej bazy nieetykietowanych tekstów domenowych."
+    when_not_to_use: "Gdy potrzebujesz głównie aktualnych faktów (użyj RAG) lub masz gotowe pary instrukcja-odpowiedź (użyj SFT)."
+    data_format: "Czyste dokumenty tekstowe (JSONL z polem 'text') po deduplikacji."
+    data_volume_hint: "Zwykle 10 mln do kilku miliardów tokenów domenowych (minimum kilka tysięcy długich dokumentów)."
+    hardware: "GPU >= 24 GB VRAM (z QLoRA/LoRA) lub wielo-GPU dla pełnych wag."
+    tool: "Axolotl, Unsloth, Hugging Face Transformers"
+    config_template: null
+    metrics:
+      - "perplexity na tekstach domenowych"
+      - "retencja zdolności ogólnych (spadek na benchmarku bazowym)"
+    common_errors:
+      - "Katastrofalne zapominanie (catastrophic forgetting) przez zbyt wysoki learning rate lub brak domieszki danych ogólnych."
+      - "Brak późniejszego etapu SFT po pretrainingu na modelu czatowym."
+    source: "Gururangan et al. (Don't Stop Pretraining, ACL 2020); dokumentacja Axolotl"
+    status: "tylko opis"
+
+  - id: tokenizer_extension
+    name: "Rozszerzanie tokenizera (vocabulary expansion)"
+    family: pretraining
+    when_to_use: "Gdy model bazowy fatalnie tnie docelowy język lub specjalistyczne symbole (bardzo wysoka liczba tokenów na słowo) i planujesz continued pretraining."
+    when_not_to_use: "Gdy robisz krótkie SFT/LoRA na małym zbiorze: nowe embeddingi nie zdążą się wyuczyć."
+    data_format: "Reprezentatywny korpus tekstów docelowych do treningu nowych tokenów BPE/SentencePiece + korpus do dalszego treningu."
+    data_volume_hint: "Minimum kilkadziesiąt milionów tokenów na dotrenowanie nowych embeddingów."
+    hardware: "Co najmniej 1 GPU 24-80 GB VRAM (wymagany trening warstwy embeddingów i lm_head)."
+    tool: "Hugging Face Tokenizers, SentencePiece, Transformers"
+    config_template: null
+    metrics:
+      - "współczynnik kompresji (znaki/token, fertility)"
+      - "perplexity i jakość generacji po adaptacji"
+    common_errors:
+      - "Losowa inicjalizacja nowych embeddingów bez uśredniania podtokenów, co destabilizuje loss."
+      - "Zapomnienie o zapisaniu zmodyfikowanego tokenizera razem z wagami i odblokowaniu embed_tokens/lm_head."
+    source: "Dokumentacja Hugging Face Tokenizers; literatura adaptacji językowej LLM"
+    status: "tylko opis"
+
+  # =========================================================================
+  # 2. adaptation (Adaptacja)
+  # =========================================================================
+  - id: transfer_learning
+    name: "Transfer learning"
+    family: adaptation
+    when_to_use: "Gdy masz model pretrenowany na dużym zbiorze ogólnym i dostosowujesz go do węższego zadania z ograniczoną liczbą etykiet."
+    when_not_to_use: "Gdy domena wejściowa nie ma żadnego odpowiednika w dostępnych modelach pretrenowanych."
+    data_format: "Etykietowane pary wejście-etykieta zależne od modalności (obrazy, tekst, audio)."
+    data_volume_hint: "Od kilkuset do kilkudziesięciu tysięcy przykładów."
+    hardware: "Od CPU (małe sieci) po pojedyncze GPU 8-24 GB VRAM."
+    tool: "PyTorch, timm, Hugging Face Transformers, MONAI"
+    config_template: null
+    metrics:
+      - "metryka zadania na zbiorze testowym (F1, accuracy, Dice, AUC)"
+      - "porównanie z baseline przed transferem"
+    common_errors:
+      - "Zbyt duży learning rate niszczący pretrenowane cechy."
+      - "Inna normalizacja wejścia niż ta użyta podczas pretrainingu modelu bazowego."
+    source: "Yosinski et al. (NeurIPS 2014); dokumentacja PyTorch / timm"
+    status: "tylko opis"
+
+  - id: linear_probe
+    name: "Linear probe (trening samej głowicy)"
+    family: adaptation
+    when_to_use: "Jako szybki, tani baseline na zamrożonym szkielecie modelu oraz do oceny jakości reprezentacji."
+    when_not_to_use: "Gdy cechy wymagane w nowym zadaniu znacząco odbiegają od pretrainingu i potrzebna jest adaptacja głębszych warstw."
+    data_format: "Etykietowane wejścia (obrazy/tekst/embeddingi) z etykietą klasy lub wartością regresji."
+    data_volume_hint: "Od 50 do kilku tysięcy etykietowanych próbek."
+    hardware: "CPU lub dowolne słabe GPU (4-8 GB VRAM)."
+    tool: "PyTorch, scikit-learn, timm, Transformers"
+    config_template: null
+    metrics:
+      - "accuracy / macro-F1 / ROC-AUC na walidacji"
+      - "czas i koszt względem pełnego dostrojenia"
+    common_errors:
+      - "Nieustawienie trybu eval() na zamrożonych warstwach BatchNorm/Dropout podczas ekstrakcji cech."
+      - "Brak skalowania cech przed regresją liniową."
+    source: "Alain & Bengio (2016); dokumentacja timm / scikit-learn"
+    status: "tylko opis"
+
+  - id: layer_freezing
+    name: "Zamrażanie warstw (partial unfreezing)"
+    family: adaptation
+    when_to_use: "Gdy linear probe nie wystarcza, ale masz zbyt mało danych lub VRAM na pełny fine-tuning wszystkich warstw."
+    when_not_to_use: "Dla dużych LLM na małym GPU, gdzie adaptery LoRA/QLoRA są wydajniejsze pamięciowo."
+    data_format: "Etykietowane dane zgodne z architekturą bazową (obrazy, klasyfikatory tekstu, audio)."
+    data_volume_hint: "Kilka setek do kilkudziesięciu tysięcy próbek."
+    hardware: "Pojedyncze GPU 8-24 GB VRAM."
+    tool: "PyTorch, timm, Hugging Face Transformers"
+    config_template: null
+    metrics:
+      - "metryka zadania na val/test"
+      - "różnica train vs val loss (kontrola overfittingu)"
+    common_errors:
+      - "Odmrożenie zbyt wielu warstw naraz bez niższego learning rate (dyskryminacyjne LR)."
+      - "Brak weryfikacji, które parametry faktycznie mają requires_grad=True."
+    source: "Howard & Ruder (ULMFiT, ACL 2018); dokumentacja PyTorch"
+    status: "tylko opis"
+
+  - id: full_finetuning
+    name: "Pełny fine-tuning (full fine-tuning)"
+    family: adaptation
+    when_to_use: "Gdy masz duży, wysokiej jakości zbiór danych oraz odpowiednio dużo VRAM i potrzebujesz maksymalnej plastyczności wszystkich wag."
+    when_not_to_use: "Gdy masz słabe GPU (8-24 GB dla LLM >= 7B), mały zbiór danych lub chcesz szybko iterować (wybierz LoRA/QLoRA)."
+    data_format: "Zależny od zadania (np. czat/instrukcje JSONL dla LLM, obrazy z etykietami dla wizji)."
+    data_volume_hint: "Dla LLM zwykle >= 10 000 wysokiej jakości przykładów; dla mniejszych modeli od 1000+."
+    hardware: "Dla LLM 7B: minimum 60-80 GB VRAM (lub multi-GPU FSDP/DeepSpeed); dla małych modeli 8-24 GB."
+    tool: "Axolotl, Hugging Face Transformers, Accelerate, DeepSpeed, FSDP"
+    config_template: null
+    metrics:
+      - "metryka zadania docelowego"
+      - "spadek na zadaniach ogólnych (retencja wiedzy)"
+    common_errors:
+      - "Katastrofalne zapominanie i utrata formatowania."
+      - "Błąd OOM przez nieuwzględnienie pamięci na stany optymalizatora AdamW (ok. 4x rozmiar wag w fp32)."
+    source: "Dokumentacja Hugging Face Transformers i Axolotl"
+    status: "tylko opis"
+
+  - id: lora
+    name: "LoRA (Low-Rank Adaptation)"
+    family: adaptation
+    when_to_use: "Gdy chcesz trenować lekki adapter niskiego rzędu (małe pliki wag, szybkie iteracje, mniejsze zużycie VRAM niż pełny fine-tuning) oraz w edukacyjnym teście E2E na CPU."
+    when_not_to_use: "Gdy masz GPU 8-16 GB i duży model >= 7B (wtedy użyj QLoRA 4-bit) lub gdy wystarczy prompting/RAG."
+    data_format: "JSONL (pary prompt/response lub rozmowy w formacie messages)."
+    data_volume_hint: "Od 200 do 50 000 przykładów (w teście edukacyjnym CPU: 20-100 przykładów)."
+    hardware: "CPU (tylko mały przykład edukacyjny E2E) lub GPU >= 16-24 GB VRAM (bf16 dla modeli 3B-8B)."
+    tool: "PEFT, TRL, Transformers, Axolotl, Unsloth"
+    config_template: "configs/llm/cpu_tiny_lora_e2e.yaml"
+    metrics:
+      - "eval_loss vs baseline"
+      - "metryki zadania (np. exact match, F1, poprawność JSON)"
+    common_errors:
+      - "Dobór zbyt małego zbioru modułów docelowych (target_modules) ograniczający pojemność adaptera."
+      - "Mylenie zapisu samego adaptera z pełnym zmergowanym modelem podczas eksportu."
+    source: "Hu et al. (LoRA, ICLR 2022); dokumentacja Hugging Face PEFT"
+    status: "przetestowane"
+
+  - id: qlora
+    name: "QLoRA (Quantized LoRA, 4-bit)"
+    family: adaptation
+    when_to_use: "Domyślna metoda adaptacji modeli LLM 3B-14B na pojedynczym konsumenckim GPU (8-24 GB VRAM) dzięki 4-bitowej bazie NF4 i adapterom LoRA."
+    when_not_to_use: "Na samym CPU (brak wsparcia 4-bit bitsandbytes GPU) lub gdy dysponujesz >= 48-80 GB VRAM i wolisz szybsze LoRA w bf16."
+    data_format: "JSONL (format instrukcyjny lub czatowy messages zgodny z chat_template modelu)."
+    data_volume_hint: "Zwykle 500 do 50 000 wysokiej jakości przykładów."
+    hardware: "GPU NVIDIA CUDA 8-24 GB VRAM (Ampere+ dla bf16) lub AMD ROCm (Axolotl/Unsloth); na Apple Silicon przez Unsloth MLX/MPS (nieprzetestowane lokalnie)."
+    tool: "Axolotl (domyślnie), Unsloth (słabsze GPU), TRL, PEFT, bitsandbytes"
+    config_template: "configs/llm/axolotl_qlora_sft.yaml"
+    metrics:
+      - "eval_loss i metryka zadania względem baseline"
+      - "zużycie VRAM i tempo kroków po kalibracji"
+    common_errors:
+      - "Niezgodność chat_template między treningiem a inferencją."
+      - "Brak włączonego gradient_checkpointing lub zbyt długi seq_len powodujący OOM."
+    source: "Dettmers et al. (QLoRA, NeurIPS 2023); dokumentacja Axolotl i Unsloth"
+    status: "szablon nieprzetestowany"
+
+  - id: dora
+    name: "DoRA (Weight-Decomposed Low-Rank Adaptation)"
+    family: adaptation
+    when_to_use: "Gdy chcesz zbliżyć jakość LoRA do pełnego fine-tuningu przez rozbicie aktualizacji wag na magnitudę i kierunek, akceptując nieco wolniejszy trening."
+    when_not_to_use: "Gdy priorytetem jest maksymalna szybkość na słabej karcie lub wymagasz najprostszej kompatybilności z każdym narzędziem eksportu."
+    data_format: "Taki sam jak dla LoRA (JSONL z instrukcjami lub pary wejście-etykieta)."
+    data_volume_hint: "500 do 50 000 przykładów."
+    hardware: "GPU >= 16-24 GB VRAM (wyższy narzut pamięci i czasu niż standardowe LoRA)."
+    tool: "Hugging Face PEFT (use_dora=True), Axolotl"
+    config_template: null
+    metrics:
+      - "metryka zadania porównana ze standardowym LoRA o tym samym rank r"
+    common_errors:
+      - "Włączanie DoRA z 4-bitową kwantyzacją bez sprawdzenia kompatybilności wersji PEFT i bitsandbytes."
+      - "Brak porównania A/B ze zwykłym LoRA (czasem zysk nie uzasadnia wolniejszego kroku)."
+    source: "Liu et al. (DoRA, ICML 2024); dokumentacja Hugging Face PEFT"
+    status: "tylko opis"
+
+  - id: adapters
+    name: "Adaptery (bottleneck adapters)"
+    family: adaptation
+    when_to_use: "Gdy chcesz wpinać wymienne moduły wąskiego gardła między warstwy transformera dla wielu zadań i przełączać je w czasie inferencji."
+    when_not_to_use: "Gdy zależy Ci na zerowym narzucie opóźnienia inferencji (LoRA da się zmergować z wagami bazowymi, a klasyczne adaptery dodają warstwy)."
+    data_format: "Etykietowane zbiory tekstowe lub instrukcyjne."
+    data_volume_hint: "500 do 100 000 przykładów."
+    hardware: "GPU 8-24 GB VRAM."
+    tool: "Adapters (AdapterHub), PyTorch"
+    config_template: null
+    metrics:
+      - "metryka zadania docelowego"
+      - "dodatkowa latencja inferencji"
+    common_errors:
+      - "Nierozważenie narzutu latencji w produkcji względem zmergowanego LoRA."
+      - "Błędna konfiguracja współczynnika redukcji (reduction_factor)."
+    source: "Houlsby et al. (ICML 2019); AdapterHub"
+    status: "tylko opis"
+
+  - id: prompt_tuning
+    name: "Prompt tuning (soft prompts)"
+    family: adaptation
+    when_to_use: "Gdy chcesz przechowywać skrajnie małe parametry zadaniowe (kilkadziesiąt wirtualnych tokenów) na dużym zamrożonym modelu."
+    when_not_to_use: "Na małych modelach (< 10B) lub przy złożonych zadaniach formatowania, gdzie LoRA daje wyraźnie wyższą jakość."
+    data_format: "Etykietowane pary wejście-wyjście (JSONL)."
+    data_volume_hint: "1000 do 50 000 przykładów."
+    hardware: "GPU 16-48 GB VRAM (wagi bazowe zamrożone, ale aktywacje pełne)."
+    tool: "Hugging Face PEFT (PromptTuningConfig)"
+    config_template: null
+    metrics:
+      - "metryka zadania na walidacji i teście"
+    common_errors:
+      - "Zbyt mały model bazowy (prompt tuning słabo działa poniżej kilku miliardów parametrów)."
+      - "Ustawienie zbyt niskiego learning rate (soft prompts zwykle wymagają wyższego LR niż LoRA)."
+    source: "Lester et al. (EMNLP 2021); dokumentacja Hugging Face PEFT"
+    status: "tylko opis"
+
+  - id: prefix_tuning
+    name: "Prefix tuning"
+    family: adaptation
+    when_to_use: "Gdy potrzebujesz dodawać trenowalne wektory prefiksu do kluczy i wartości (K, V) w każdej warstwie uwagi przy zamrożonym szkielecie."
+    when_not_to_use: "Gdy potrzebujesz pełnej długości kontekstu bez skracania okna przez prefiks lub chcesz prostego mergowania wag (wybierz LoRA)."
+    data_format: "Pary wejście-wyjście (JSONL)."
+    data_volume_hint: "500 do 50 000 przykładów."
+    hardware: "GPU 16-24 GB VRAM."
+    tool: "Hugging Face PEFT (PrefixTuningConfig)"
+    config_template: null
+    metrics:
+      - "metryka zadania (ROUGE, F1, exact match)"
+    common_errors:
+      - "Niestabilność bez reparametryzacji projekcją MLP (prefix_projection=True)."
+      - "Brak uwzględnienia długości prefiksu w maksymalnej długości sekwencji."
+    source: "Li & Liang (ACL 2021); dokumentacja Hugging Face PEFT"
+    status: "tylko opis"
+
+  - id: ia3
+    name: "IA3 (Infused Adapter by Inhibiting and Amplifying Inner Activations)"
+    family: adaptation
+    when_to_use: "Gdy potrzebujesz ultralekkiego PEFT (jeszcze mniej parametrów niż LoRA) dla zadań few-shot i szybkiej adaptacji."
+    when_not_to_use: "Gdy zadanie wymaga silnej zmiany stylu lub złożonego rozumowania (LoRA/QLoRA mają większą pojemność)."
+    data_format: "Pary tekstowe lub klasyfikacyjne (JSONL)."
+    data_volume_hint: "50 do 10 000 przykładów."
+    hardware: "GPU 8-24 GB VRAM."
+    tool: "Hugging Face PEFT (IA3Config)"
+    config_template: null
+    metrics:
+      - "metryka zadania (accuracy, F1)"
+      - "liczba trenowalnych parametrów"
+    common_errors:
+      - "Niewskazanie poprawnych nazw warstw feed-forward (feedforward_modules) dla danej architektury."
+      - "Zbyt mały learning rate (IA3 wymaga zwykle LR ok. 1e-3 do 8e-3)."
+    source: "Liu et al. (T-Few / IA3, NeurIPS 2022); dokumentacja Hugging Face PEFT"
+    status: "tylko opis"
+
+  # =========================================================================
+  # 3. alignment (Strojenie zachowania)
+  # =========================================================================
+  - id: sft
+    name: "SFT (Supervised Fine-Tuning / nadzorowane strojenie instrukcji)"
+    family: alignment
+    when_to_use: "Gdy masz konkretne przykłady poprawnych odpowiedzi, formatu wyjścia (np. JSON) lub stylu konwersacji i chcesz nauczyć model ich odtwarzania."
+    when_not_to_use: "Gdy wystarcza prompting/RAG albo gdy chcesz przede wszystkim oduczyć model niepożądanych zachowań z par preferencji (wtedy DPO/ORPO)."
+    data_format: "JSONL z listą wiadomości (role: system/user/assistant) lub parami prompt/completion."
+    data_volume_hint: "500 do 50 000 czystych, zróżnicowanych przykładów (jakość ważniejsza niż objętość)."
+    hardware: "GPU 8-24 GB VRAM z QLoRA lub >= 24 GB z LoRA; mały przykład edukacyjny także na CPU."
+    tool: "Axolotl, TRL (SFTTrainer), Unsloth"
+    config_template: "configs/llm/axolotl_qlora_sft.yaml"
+    metrics:
+      - "eval_loss (z maskowaniem promptu)"
+      - "metryki zadania (JSON valid, F1, sędzia / ocena ręczna)"
+    common_errors:
+      - "Liczenie loss także na tokenach promptu użytkownika zamiast wyłącznie na odpowiedzi asystenta."
+      - "Niespójny chat_template albo brak tokenu EOS (model nie przestaje generować)."
+    source: "Ouyang et al. (InstructGPT, 2022); dokumentacja TRL SFTTrainer i Axolotl"
+    status: "szablon nieprzetestowany"
+
+  - id: dpo
+    name: "DPO (Direct Preference Optimization)"
+    family: alignment
+    when_to_use: "Po etapie SFT, gdy masz pary preferencji (prompt, odpowiedź lepsza 'chosen', odpowiedź gorsza 'rejected') i chcesz poprawić ton, trafność lub bezpieczeństwo."
+    when_not_to_use: "Gdy nie masz par preferencji albo gdy masz mniej niż 16 GB VRAM (wtedy rozważ ORPO)."
+    data_format: "JSONL z polami: prompt, chosen, rejected."
+    data_volume_hint: "1000 do 50 000 par preferencji wysokiej jakości."
+    hardware: "GPU >= 16-24 GB VRAM (z QLoRA/PEFT, gdzie model bazowy służy za referencję)."
+    tool: "Axolotl, TRL (DPOTrainer), Unsloth"
+    config_template: "configs/llm/trl_dpo.yaml"
+    metrics:
+      - "rewards/margins i rewards/accuracies"
+      - "win-rate względem modelu SFT na zbiorze testowym"
+    common_errors:
+      - "Zbyt wysoki learning rate (dla DPO zwykle 1e-6 do 5e-5) prowadzący do degradacji języka."
+      - "Pary chosen/rejected ze zbyt małą różnicą jakości lub z halucynacjami w chosen."
+    source: "Rafailov et al. (DPO, NeurIPS 2023); dokumentacja TRL DPOTrainer"
+    status: "szablon nieprzetestowany"
+
+  - id: ipo
+    name: "IPO (Identity Preference Optimization)"
+    family: alignment
+    when_to_use: "Gdy w klasycznym DPO model szybko przeucza się na deterministycznych lub zaszumionych parach preferencji i potrzebujesz silniejszej regularyzacji."
+    when_not_to_use: "Gdy klasyczne DPO stabilnie się zbiega i nie obserwujesz spadku prawdopodobieństwa odpowiedzi chosen."
+    data_format: "JSONL z polami: prompt, chosen, rejected."
+    data_volume_hint: "1000 do 50 000 par preferencji."
+    hardware: "GPU >= 16-24 GB VRAM (analogicznie do DPO)."
+    tool: "TRL (DPOTrainer z loss_type='ipo')"
+    config_template: null
+    metrics:
+      - "rewards/margins"
+      - "win-rate i długość odpowiedzi na zbiorze testowym"
+    common_errors:
+      - "Złe dobranie parametru regularyzacji tau/beta."
+      - "Brak porównania z bazowym SFT i klasycznym DPO."
+    source: "Azar et al. (IPO, AISTATS 2024); dokumentacja TRL"
+    status: "tylko opis"
+
+  - id: kto
+    name: "KTO (Kahneman-Tversky Optimization)"
+    family: alignment
+    when_to_use: "Gdy masz wyłącznie binarne oceny pojedynczych odpowiedzi (dobre / złe, kciuk w górę / w dół), bez sparowanych porównań chosen vs rejected."
+    when_not_to_use: "Gdy dysponujesz wysokiej jakości parami preferencji dla tego samego promptu (wtedy DPO lub ORPO)."
+    data_format: "JSONL z polami: prompt, completion, label (true/false)."
+    data_volume_hint: "1000 do 50 000 ocen binarnych (w tym możliwa nierównowaga dobrych/złych)."
+    hardware: "GPU >= 16-24 GB VRAM."
+    tool: "TRL (KTOTrainer), Axolotl"
+    config_template: null
+    metrics:
+      - "rewards/chosen vs rewards/rejected"
+      - "ocena jakości na zbiorze testowym"
+    common_errors:
+      - "Niedopasowanie wag desirable_weight i undesirable_weight do proporcji klas."
+      - "Zbyt mały batch size pogarszający estymację składnika KL."
+    source: "Ethayarajh et al. (KTO, ICML 2024); dokumentacja TRL KTOTrainer"
+    status: "tylko opis"
+
+  - id: orpo
+    name: "ORPO (Odds Ratio Preference Optimization)"
+    family: alignment
+    when_to_use: "Gdy chcesz połączyć SFT i strojenie preferencji w jednym etapie bez trzymania osobnego modelu referencyjnego (oszczędność VRAM na kartach 8-16 GB)."
+    when_not_to_use: "Gdy masz już silny model SFT i chcesz dostroić wyłącznie subtelne preferencje z kontrolą KL wobec modelu referencyjnego (wtedy DPO)."
+    data_format: "JSONL z polami: prompt, chosen, rejected."
+    data_volume_hint: "1000 do 50 000 par preferencji."
+    hardware: "GPU 8-24 GB VRAM (niższe zapotrzebowanie na pamięć niż DPO)."
+    tool: "Unsloth, TRL (ORPOTrainer), Axolotl"
+    config_template: null
+    metrics:
+      - "log_odds_ratio i sft_loss"
+      - "win-rate oraz poprawność formatu na zbiorze testowym"
+    common_errors:
+      - "Zbyt duża waga kary (beta/lambda) psująca płynność języka."
+      - "Brak oczyszczenia par z duplikatów między chosen a rejected."
+    source: "Hong et al. (ORPO, EMNLP 2024); dokumentacja TRL ORPOTrainer"
+    status: "tylko opis"
+
+  - id: simpo
+    name: "SimPO (Simple Preference Optimization)"
+    family: alignment
+    when_to_use: "Gdy chcesz robić optymalizację preferencji bez modelu referencyjnego z normalizacją długości odpowiedzi (ogranicza nadmierne gadulstwo)."
+    when_not_to_use: "Gdy nie masz czasu na dostrojenie wrażliwych hiperparametrów beta i marginesu gamma."
+    data_format: "JSONL z polami: prompt, chosen, rejected."
+    data_volume_hint: "1000 do 50 000 par preferencji."
+    hardware: "GPU >= 12-24 GB VRAM."
+    tool: "TRL (CPOTrainer z loss_type='simpo'), Axolotl"
+    config_template: null
+    metrics:
+      - "rewards/margins"
+      - "win-rate kontrolowany długością (length-controlled win rate)"
+    common_errors:
+      - "Zbyt duży margines gamma prowadzący do obcinania lub zniekształcania odpowiedzi."
+      - "Brak kontroli średniej długości odpowiedzi przed i po treningu."
+    source: "Meng et al. (SimPO, NeurIPS 2024); dokumentacja TRL"
+    status: "tylko opis"
+
+  - id: reward_model
+    name: "Reward model (model nagrody)"
+    family: alignment
+    when_to_use: "Gdy potrzebujesz automatycznego punktu oceny odpowiedzi (do RLHF PPO, best-of-N rerankingu lub filtrowania danych syntetycznych)."
+    when_not_to_use: "Gdy wystarczy bezpośrednie DPO/ORPO bez utrzymywania osobnego modelu oceniającego."
+    data_format: "JSONL z parami (prompt, chosen, rejected) lub ocenami skalarnymi."
+    data_volume_hint: "Minimum 5000+ spójnych porównań preferencji."
+    hardware: "GPU >= 16-24 GB VRAM."
+    tool: "TRL (RewardTrainer), Transformers"
+    config_template: null
+    metrics:
+      - "pairwise preference accuracy na zbiorze walidacyjnym"
+      - "kalibracja rozkładu nagród"
+    common_errors:
+      - "Bias długości: model nagrody faworyzuje dłuższe odpowiedzi niezależnie od poprawności."
+      - "Przeuczenie reward modelu po więcej niż 1-2 epokach."
+    source: "Stiennon et al. (NeurIPS 2020); dokumentacja TRL RewardTrainer"
+    status: "tylko opis"
+
+  - id: rlhf_ppo
+    name: "RLHF z PPO (Proximal Policy Optimization)"
+    family: alignment
+    when_to_use: "W zaawansowanych potokach wyrównania online, gdy dysponujesz mocnym modelem nagrody i dużym budżetem obliczeniowym."
+    when_not_to_use: "Dla początkujących lub pojedynczego małego GPU: DPO/ORPO/GRPO są znacznie prostsze i stabilniejsze."
+    data_format: "Zbiór promptów (JSONL) + wytrenowany reward model + model referencyjny."
+    data_volume_hint: "Kilka do kilkudziesięciu tysięcy promptów."
+    hardware: "Wielo-GPU (np. 4-8x 80 GB VRAM) ze względu na jednoczesne utrzymanie polityki, referencji, krytyka i reward modelu."
+    tool: "TRL (PPOTrainer), OpenRLHF, veRL"
+    config_template: null
+    metrics:
+      - "średnia nagroda (reward) vs dywergencja KL"
+      - "ocena ludzka / niezależnego sędziego (ochrona przed reward hackingiem)"
+    common_errors:
+      - "Reward hacking: nagroda rośnie, a odpowiedzi stają się bezsensowne lub nienaturalne."
+      - "Niestabilność krytyka i rozbieżność KL."
+    source: "Schulman et al. (PPO, 2017); Ouyang et al. (InstructGPT, 2022)"
+    status: "tylko opis"
+
+  - id: grpo
+    name: "GRPO (Group Relative Policy Optimization)"
+    family: alignment
+    when_to_use: "Gdy masz weryfikowalną funkcję nagrody (np. testy jednostkowe kodu, poprawność matematyczna, ścisły walidator JSON) i chcesz uczyć bez osobnego modelu krytyka."
+    when_not_to_use: "Gdy nie potrafisz automatycznie, wiarygodnie ocenić poprawności wygenerowanej odpowiedzi."
+    data_format: "JSONL z promptami i danymi referencyjnymi dla funkcji weryfikującej (reward_fn)."
+    data_volume_hint: "1000 do 50 000 zadań z automatycznym weryfikatorem."
+    hardware: "GPU >= 24 GB VRAM (generowanie grupy G odpowiedzi na każdy prompt wymaga pamięci i czasu)."
+    tool: "TRL (GRPOTrainer), Unsloth, Axolotl"
+    config_template: "configs/llm/trl_grpo.yaml"
+    metrics:
+      - "średnia nagroda weryfikatora (pass@1 / exact match)"
+      - "długość generacji i dywergencja KL"
+    common_errors:
+      - "Luka w funkcji nagrody umożliwiająca oszukiwanie (reward hacking)."
+      - "Wszystkie odpowiedzi w grupie mają identyczną nagrodę (zerowy sygnał przewagi)."
+    source: "Shao et al. (2024, GRPO); dokumentacja TRL GRPOTrainer"
+    status: "szablon nieprzetestowany"
+
+  - id: rlaif
+    name: "RLAIF (Reinforcement Learning from AI Feedback)"
+    family: alignment
+    when_to_use: "Gdy etykietowanie preferencji przez ludzi jest zbyt drogie, a masz jasną konstytucję zasad i silny model oceniający."
+    when_not_to_use: "Gdy model oceniający sam popełnia błędy domenowe lub gdy dane podlegają zakazowi wysyłki do zewnętrznego API."
+    data_format: "Prompty + kryteria oceny (rubryka) do generowania par preferencji przez model sędziego."
+    data_volume_hint: "2000 do 100 000 syntetycznych porównań zweryfikowanych na próbce przez człowieka."
+    hardware: "GPU >= 16-24 GB VRAM do etapu treningu + zasoby inferencyjne dla sędziego."
+    tool: "TRL (DPO/GRPO), vLLM, lokalny model sędziego"
+    config_template: null
+    metrics:
+      - "zgodność sędziego AI z ludzką próbką kontrolną (Cohen kappa / agreement)"
+      - "win-rate na niezależnym zbiorze testowym"
+    common_errors:
+      - "Powielanie uprzedzeń i halucynacji modelu sędziego (model collapse)."
+      - "Brak ręcznej kalibracji rubryki na losowej próbce."
+    source: "Bai et al. (Constitutional AI, 2022); Lee et al. (RLAIF, 2023)"
+    status: "tylko opis"
+
+  # =========================================================================
+  # 4. efficiency (Efektywność i łączenie)
+  # =========================================================================
+  - id: distillation
+    name: "Destylacja wiedzy (knowledge distillation)"
+    family: efficiency
+    when_to_use: "Gdy chcesz przenieść jakość dużego, drogiego modelu nauczyciela do mniejszego i szybszego modelu ucznia."
+    when_not_to_use: "Gdy licencja modelu nauczyciela zabrania użycia jego wyjść do trenowania konkurencyjnych modeli."
+    data_format: "Prompty z wygenerowanymi odpowiedziami nauczyciela (black-box) lub rozkładami logitów (white-box)."
+    data_volume_hint: "2000 do 100 000 zróżnicowanych przykładów."
+    hardware: "GPU 16-48 GB VRAM (black-box wymaga tylko zasobów dla ucznia; white-box wymaga obu modeli)."
+    tool: "TRL (GKDTrainer), Transformers, Axolotl"
+    config_template: null
+    metrics:
+      - "retencja jakości względem nauczyciela (%)"
+      - "przepustowość (tokeny/s) i latencja ucznia"
+    common_errors:
+      - "Naruszenie warunków licencyjnych API/modelu nauczyciela."
+      - "Przeniesienie błędów nauczyciela bez filtrowania weryfikatorem."
+    source: "Hinton et al. (2015); Agarwal et al. (GKD, ICLR 2024)"
+    status: "tylko opis"
+
+  - id: pruning
+    name: "Pruning (przycinanie wag i struktur)"
+    family: efficiency
+    when_to_use: "Gdy musisz zmniejszyć rozmiar lub przyspieszyć model pod ograniczenia pamięci/latencji, szczególnie przez pruning strukturalny (warstwy, głowy uwagi)."
+    when_not_to_use: "Gdy prostsza kwantyzacja (4-bit/8-bit) lub wybór mniejszego modelu bazowego wystarcza bez utraty jakości."
+    data_format: "Mały zbiór kalibracyjny (128-1000 próbek) + opcjonalny zbiór do krótkiego dotrenowania (recovery fine-tuning)."
+    data_volume_hint: "128-1000 próbek kalibracyjnych; kilka tysięcy próbek do odbudowy jakości."
+    hardware: "GPU 16-48 GB VRAM."
+    tool: "PyTorch (torch.nn.utils.prune), Wanda, SparseGPT, LLM-Pruner"
+    config_template: null
+    metrics:
+      - "spadek jakości vs model pełny"
+      - "realne przyspieszenie inferencji (ms/zapytanie) i zużycie pamięci"
+    common_errors:
+      - "Pruning niestrukturalny bez wsparcia sprzętowego (model mniejszy teoretycznie, ale nie szybszy)."
+      - "Brak etapu recovery fine-tuning po agresywnym przycięciu."
+    source: "Frantar & Alistarh (SparseGPT, 2023); Sun et al. (Wanda, ICLR 2024)"
+    status: "tylko opis"
+
+  - id: quantization
+    name: "Kwantyzacja (PTQ oraz QAT - Quantization-Aware Training)"
+    family: efficiency
+    when_to_use: "Gdy chcesz zmniejszyć zużycie pamięci i przyspieszyć wdrożenie (GGUF, AWQ, GPTQ, FP8), a przy dużym spadku jakości z PTQ zastosować QAT w trakcie treningu."
+    when_not_to_use: "Gdy wymagana jest pełna precyzja numeryczna lub gdy kwantyzacja poniżej 4 bitów niszczy metrykę zadania."
+    data_format: "Reprezentatywny zbiór kalibracyjny (PTQ) lub pełny zbiór treningowy z symulacją kwantyzacji (QAT)."
+    data_volume_hint: "PTQ: 128-512 próbek kalibracyjnych; QAT: pełny zbiór SFT/zadania."
+    hardware: "CPU/GPU do eksportu GGUF; GPU >= 16-24 GB VRAM do GPTQ/AWQ/QAT."
+    tool: "llama.cpp (GGUF), torchao, bitsandbytes, AutoAWQ, Optimum"
+    config_template: null
+    metrics:
+      - "rozmiar pliku wag i zużycie RAM/VRAM"
+      - "różnica metryki zadania względem modelu bf16/fp16"
+    common_errors:
+      - "Zbyt mały lub niereprezentatywny zbiór kalibracyjny powodujący degradację na realnych danych."
+      - "Brak ponownej ewaluacji po konwersji do GGUF/4-bit."
+    source: "Nagel et al. (A White Paper on Neural Network Quantization, 2021); dokumentacja torchao / llama.cpp"
+    status: "tylko opis"
+
+  - id: model_merging
+    name: "Model merging (SLERP, TIES, DARE, task arithmetic)"
+    family: efficiency
+    when_to_use: "Gdy chcesz połączyć zdolności kilku modeli lub adapterów LoRA wywodzących się z tej samej architektury bazowej bez dodatkowego treningu."
+    when_not_to_use: "Gdy modele mają różne architektury lub różne tokenizery albo wymagają nowej wiedzy nieobecnej w żadnym z nich."
+    data_format: "Wagi 2 lub więcej kompatybilnych modeli + zbiór walidacyjny do oceny połączenia."
+    data_volume_hint: "Brak danych treningowych; wymagany wielozadaniowy zbiór ewaluacyjny."
+    hardware: "CPU z wystarczającą ilością RAM (np. 32-64 GB) lub pojedyncze GPU."
+    tool: "mergekit, PEFT (add_weighted_adapter)"
+    config_template: null
+    metrics:
+      - "wyniki na wszystkich łączonych zadaniach jednocześnie"
+      - "brak regresji formatowania i halucynacji"
+    common_errors:
+      - "Łączenie modeli o niezgodnym słowniku tokenizera lub innej bazie pretrainingowej."
+      - "Brak systematycznej ewaluacji po zmianie wag proporcji łączenia."
+    source: "Yadav et al. (TIES-Merging, NeurIPS 2023); Goddard et al. (mergekit, 2024)"
+    status: "tylko opis"
+
+  - id: moe
+    name: "Mixture of Experts (MoE)"
+    family: efficiency
+    when_to_use: "Gdy potrzebujesz dużej pojemności parametrów przy niższym koszcie obliczeniowym pojedynczego tokenu (aktywacja tylko części ekspertów)."
+    when_not_to_use: "Na małym GPU z ograniczonym VRAM: model MoE wciąż wymaga trzymania wag wszystkich ekspertów w pamięci."
+    data_format: "Duże zbiory tekstowe lub wielodomenowe zbiory instrukcyjne."
+    data_volume_hint: "Duże zbiory (dziesiątki tysięcy przykładów do fine-tuningu, miliardy tokenów do pretrainingu)."
+    hardware: "Wielo-GPU lub wysokopamięciowe GPU (>= 48-80 GB VRAM) ze względu na łączny rozmiar wag."
+    tool: "Megablocks, DeepSpeed-MoE, Axolotl, Transformers"
+    config_template: null
+    metrics:
+      - "metryki zadania i przepustowość inferencji"
+      - "balans obciążenia ekspertów (router load balance loss)"
+    common_errors:
+      - "Zapadanie się routera (routing collapse): wszystkie tokeny trafiają do jednego eksperta."
+      - "Przeuczenie warstwy routera podczas fine-tuningu na małym zbiorze (często router warto zamrozić)."
+    source: "Fedus et al. (Switch Transformers, JMLR 2022); Jiang et al. (Mixtral, 2024)"
+    status: "tylko opis"
+
+  # =========================================================================
+  # 5. learning_schemes (Schematy uczenia)
+  # =========================================================================
+  - id: unsupervised
+    name: "Uczenie nienadzorowane (unsupervised learning)"
+    family: learning_schemes
+    when_to_use: "Gdy nie masz etykiet i chcesz odkryć strukturę danych: klastry, anomalie lub redukcję wymiarowości."
+    when_not_to_use: "Gdy masz jasno określoną zmienną docelową i możesz pozyskać etykiety."
+    data_format: "Tabele cech, embeddingi dokumentów lub sygnały bez kolumny etykiety."
+    data_volume_hint: "Od kilkuset do milionów obserwacji."
+    hardware: "CPU (scikit-learn, HDBSCAN, UMAP) lub pojedyncze GPU."
+    tool: "scikit-learn, HDBSCAN, UMAP, PyTorch"
+    config_template: null
+    metrics:
+      - "silhouette score / Davies-Bouldin index"
+      - "jakość użyteczna zweryfikowana na próbce przez eksperta domenowego"
+    common_errors:
+      - "Brak skalowania cech liczbowych przed klastrowaniem opartym na odległości."
+      - "Traktowanie metryk wewnętrznych jako dowodu wartości biznesowej bez przeglądu klastrów."
+    source: "Dokumentacja scikit-learn (Clustering / Outlier Detection)"
+    status: "tylko opis"
+
+  - id: semi_supervised
+    name: "Uczenie półnadzorowane (semi-supervised learning)"
+    family: learning_schemes
+    when_to_use: "Gdy masz niewielki zbiór etykietowany i duży zbiór nieetykietowany z tej samej dystrybucji (pseudo-labeling, FixMatch)."
+    when_not_to_use: "Gdy bazowy model jest zbyt słaby i generuje błędne pseudo-etykiety (błąd się kumuluje)."
+    data_format: "Mały zbiór z etykietami + duży zbiór bez etykiet (ten sam schemat wejścia)."
+    data_volume_hint: "Kilkadziesiąt-kilkaset etykietowanych + tysiące nieetykietowanych próbek."
+    hardware: "CPU lub pojedyncze GPU 8-24 GB VRAM."
+    tool: "PyTorch, timm, Transformers, scikit-learn"
+    config_template: null
+    metrics:
+      - "poprawa metryki na czystym zbiorze testowym względem modelu tylko na danych etykietowanych"
+      - "kalibracja pewności pseudo-etykiet"
+    common_errors:
+      - "Błąd potwierdzenia (confirmation bias): zbyt niski próg pewności dla pseudo-etykiet."
+      - "Wyciek próbek testowych do puli nieetykietowanej."
+    source: "Sohn et al. (FixMatch, NeurIPS 2020); dokumentacja scikit-learn"
+    status: "tylko opis"
+
+  - id: active_learning
+    name: "Active learning (uczenie aktywne)"
+    family: learning_schemes
+    when_to_use: "Gdy etykietowanie przez eksperta jest drogie i chcesz wybierać do opisania tylko najbardziej niepewne lub informatywne próbki."
+    when_not_to_use: "Gdy etykiety są już tanie lub dostępne automatycznie albo nie masz pętli zwrotnej z anotatorem."
+    data_format: "Pula nieetykietowanych próbek + rosnący zbiór etykietowany + stały zbiór testowy."
+    data_volume_hint: "Iteracje po 50-500 nowych etykiet na rundę."
+    hardware: "CPU lub pojedyncze GPU do szybkiego przeliczania niepewności."
+    tool: "modAL, small-text, Label Studio, PyTorch"
+    config_template: null
+    metrics:
+      - "krzywa uczenia (metryka na stałym zbiorze testowym vs liczba etykiet)"
+      - "koszt anotacji na punkt poprawy jakości"
+    common_errors:
+      - "Wybieranie wyłącznie skrajnych outlierów i błędnych rekordów (noise sampling)."
+      - "Modyfikacja zbioru testowego między iteracjami."
+    source: "Settles (Active Learning Literature Survey, 2009)"
+    status: "tylko opis"
+
+  - id: multi_task
+    name: "Multi-task learning (uczenie wielozadaniowe)"
+    family: learning_schemes
+    when_to_use: "Gdy masz kilka powiązanych zadań na podobnych danych i wspólna reprezentacja poprawia generalizację każdego z nich."
+    when_not_to_use: "Gdy zadania są ze sobą w konflikcie i pogarszają sobie wzajemnie wyniki (negative transfer)."
+    data_format: "Zbiory z etykietami dla wielu zadań lub prefiksem zadania w instrukcji."
+    data_volume_hint: "Minimum kilkaset przykładów na każde zadanie."
+    hardware: "GPU 12-48 GB VRAM."
+    tool: "PyTorch, Hugging Face Transformers, Axolotl"
+    config_template: null
+    metrics:
+      - "metryki raportowane osobno dla każdego zadania (nigdy sama średnia)"
+    common_errors:
+      - "Dominacja największego zbioru (wymagane próbkowanie z temperaturą lub ważenie strat)."
+      - "Ukryta regresja ważnego zadania pod dobrą średnią ogólną."
+    source: "Ruder (An Overview of Multi-Task Learning in Deep Neural Networks, 2017)"
+    status: "tylko opis"
+
+  - id: curriculum_learning
+    name: "Curriculum learning (uczenie programowe)"
+    family: learning_schemes
+    when_to_use: "Gdy dane mają wyraźną hierarchię trudności (np. długość kontekstu, złożoność rozumowania) i stopniowe podnoszenie trudności przyspiesza zbieżność."
+    when_not_to_use: "Gdy brakuje wiarygodnej miary trudności przykładu lub zwykłe tasowanie daje równie dobry wynik."
+    data_format: "Standardowy zbiór treningowy wzbogacony o ocenę trudności lub podział na etapy."
+    data_volume_hint: "Kilka tysięcy+ przykładów podzielonych na fazy."
+    hardware: "Zależny od modelu bazowego (CPU do multi-GPU)."
+    tool: "PyTorch (własny Sampler), Axolotl, Transformers"
+    config_template: null
+    metrics:
+      - "szybkość zbieżności i jakość na najtrudniejszym podzbiorze walidacyjnym"
+    common_errors:
+      - "Zapominanie prostych przypadków w ostatnich etapach (brak domieszki wcześniejszych poziomów)."
+      - "Błędna heurystyka trudności (np. długość tekstu nie zawsze oznacza trudność)."
+    source: "Bengio et al. (Curriculum Learning, ICML 2009)"
+    status: "tylko opis"
+
+  - id: continual_learning
+    name: "Continual learning (uczenie ciągłe)"
+    family: learning_schemes
+    when_to_use: "Gdy model musi przyswajać nowe zadania lub dryfujące dane w czasie bez pełnego retrenigu od początku i bez utraty starych zdolności."
+    when_not_to_use: "Gdy można po prostu przetrenować model na połączonym zbiorze (pełny retrenig zwykle daje wyższą jakość)."
+    data_format: "Sekwencja zbiorów czasowych/zadaniowych + bufor powtórek (replay buffer) ze starszych danych."
+    data_volume_hint: "Zależna od napływu nowych danych + 5-20% próbek replay."
+    hardware: "Zależny od modelu (zwykle pojedyncze GPU)."
+    tool: "Avalanche, PyTorch, PEFT (osobne adaptery)"
+    config_template: null
+    metrics:
+      - "średnia jakość na wszystkich zadaniach"
+      - "backward transfer / współczynnik zapominania (forgetting)"
+    common_errors:
+      - "Brak testów regresyjnych na historycznych zadaniach."
+      - "Brak bufora replay lub regularyzacji (EWC/LoRA), co powoduje katastrofalne zapominanie."
+    source: "Parisi et al. (Continual Lifelong Learning, 2019); Avalanche"
+    status: "tylko opis"
+
+  - id: meta_few_shot
+    name: "Meta-learning i few-shot learning"
+    family: learning_schemes
+    when_to_use: "Gdy w produkcji często pojawiają się zupełnie nowe klasy z zaledwie 1-10 przykładami i potrzebujesz błyskawicznej adaptacji."
+    when_not_to_use: "Gdy liczba klas jest stała i masz kilkaset przykładów na klasę (zwykły transfer learning jest prostszy)."
+    data_format: "Epizody zadań (support set + query set) z wieloma klasami."
+    data_volume_hint: "Wiele klas treningowych (np. >= 20-100 klas po 10-50 przykładów)."
+    hardware: "Pojedyncze GPU 8-24 GB VRAM."
+    tool: "PyTorch, learn2learn, Prototypical Networks, SetFit"
+    config_template: null
+    metrics:
+      - "N-way K-shot accuracy na niewidzianych klasach"
+    common_errors:
+      - "Wyciek klas między meta-train a meta-test."
+      - "Używanie złożonego MAML tam, gdzie prosty prototyp lub SetFit działa lepiej."
+    source: "Finn et al. (MAML, ICML 2017); Snell et al. (Prototypical Networks, NeurIPS 2017)"
+    status: "tylko opis"
+
+  - id: federated_learning
+    name: "Uczenie federacyjne (federated learning)"
+    family: learning_schemes
+    when_to_use: "Gdy dane muszą pozostać lokalnie w wielu instytucjach/urządzeniach i wymieniane są wyłącznie aktualizacje wag lub gradienty."
+    when_not_to_use: "Gdy dane można bezpiecznie zgromadzić w jednym środowisku (trening scentralizowany jest prostszy i dokładniejszy)."
+    data_format: "Lokalne zbiory partycjonowane per klient (często non-IID) o spójnym schemacie cech."
+    data_volume_hint: "Minimum kilku klientów z lokalnymi zbiorami treningowymi."
+    hardware: "Rozproszone węzły klienckie + serwer agregujący."
+    tool: "Flower (flwr), NVFlare, PyTorch"
+    config_template: null
+    metrics:
+      - "jakość globalna i najgorszy wynik wśród klientów (fairness)"
+      - "koszt komunikacji na rundę"
+    common_errors:
+      - "Silna heterogeniczność danych (non-IID) powodująca dryf klientów."
+      - "Założenie, że sam federated learning bez DP/szyfrowania chroni przed wyciekiem z gradientów."
+    source: "McMahan et al. (FedAvg, AISTATS 2017); dokumentacja Flower"
+    status: "tylko opis"
+
+  - id: differential_privacy
+    name: "Trening z prywatnością różnicową (DP-SGD)"
+    family: learning_schemes
+    when_to_use: "Gdy potrzebujesz formalnej, matematycznej gwarancji (budżet epsilon, delta), że wagi modelu nie ujawniają obecności pojedynczej osoby w zbiorze treningowym."
+    when_not_to_use: "Gdy pracujesz wyłącznie na danych publicznych lub syntetycznych, ponieważ DP-SGD obniża jakość i wydłuża trening."
+    data_format: "Zbiór treningowy z wyraźnie zdefiniowaną jednostką prywatności (rekord lub użytkownik)."
+    data_volume_hint: "Większy niż w zwykłym treningu (szum DP wymaga większych batchy i większej liczby danych)."
+    hardware: "GPU >= 16-48 GB VRAM (gradienty per-sample zwiększają zużycie pamięci)."
+    tool: "Opacus (PyTorch), dp-transformers"
+    config_template: null
+    metrics:
+      - "budżet prywatności (epsilon, delta)"
+      - "kompromis prywatność vs jakość zadania"
+    common_errors:
+      - "Stosowanie warstw niezgodnych z DP-SGD (np. BatchNorm zamiast GroupNorm/LayerNorm)."
+      - "Mylenie prywatności na poziomie rekordu z prywatnością na poziomie użytkownika przy wielu wpisach tej samej osoby."
+    source: "Abadi et al. (Deep Learning with Differential Privacy, CCS 2016); Opacus"
+    status: "tylko opis"
+
+  # =========================================================================
+  # 6. scaling (Skala)
+  # =========================================================================
+  - id: single_gpu
+    name: "Trening na jednym GPU"
+    family: scaling
+    when_to_use: "Domyślny punkt startowy dla większości projektów (8-80 GB VRAM): brak narzutu sieciowego i najprostsze debugowanie."
+    when_not_to_use: "Gdy model nie mieści się w VRAM nawet z QLoRA i gradient checkpointingiem lub czas treningu przekracza rozsądny budżet."
+    data_format: "Dowolny zbiór obsługiwany przez wybraną metodę."
+    data_volume_hint: "Od małych testów po dziesiątki/setki tysięcy przykładów."
+    hardware: "1 GPU NVIDIA (CUDA) lub AMD (ROCm)."
+    tool: "PyTorch, Axolotl, Unsloth, TRL, Accelerate"
+    config_template: null
+    metrics:
+      - "przepustowość (próbki/s lub tokeny/s)"
+      - "szczytowe zużycie VRAM (peak memory)"
+    common_errors:
+      - "Wąskie gardło na CPU/dysku w DataLoaderze (GPU czeka bezczynnie)."
+      - "Brak atomowych checkpointów przed wielogodzinnym biegiem."
+    source: "Dokumentacja PyTorch i Hugging Face Accelerate"
+    status: "tylko opis"
+
+  - id: ddp
+    name: "DDP (Distributed Data Parallel)"
+    family: scaling
+    when_to_use: "Gdy cały model mieści się na jednym GPU, ale masz 2-8 kart i chcesz przyspieszyć trening przez równoległe przetwarzanie batchy."
+    when_not_to_use: "Gdy pojedyncza replika modelu nie mieści się w pamięci jednej karty (użyj FSDP lub DeepSpeed ZeRO)."
+    data_format: "Standardowy zbiór z DistributedSamplerem (brak powtórzeń między rankami)."
+    data_volume_hint: "Zbiory średnie i duże, gdzie zysk z równoległości przewyższa narzut synchronizacji."
+    hardware: "2+ GPU na jednym lub wielu węzłach (NVIDIA NCCL / AMD RCCL)."
+    tool: "PyTorch torchrun (DDP), Accelerate, Axolotl"
+    config_template: null
+    metrics:
+      - "współczynnik skalowania przepustowości (scaling efficiency)"
+      - "czas synchronizacji AllReduce"
+    common_errors:
+      - "Zapisywanie checkpointu jednocześnie ze wszystkich ranków zamiast tylko z rank 0 (uszkodzenie plików)."
+      - "Nieprzeskalowanie efektywnego batch size lub learning rate po zwiększeniu liczby GPU."
+    source: "Dokumentacja PyTorch DistributedDataParallel"
+    status: "tylko opis"
+
+  - id: fsdp
+    name: "FSDP (Fully Sharded Data Parallel)"
+    family: scaling
+    when_to_use: "Gdy model (wagi, gradienty, stany optymalizatora) nie mieści się na pojedynczym GPU i dzielisz go natywnie w PyTorch na wiele kart."
+    when_not_to_use: "Na jednym GPU albo gdy model łatwo mieści się w DDP (FSDP dodaje koszt komunikacji między kartami)."
+    data_format: "Dowolny zbiór wspierany przez PyTorch / Transformers."
+    data_volume_hint: "Średnie i duże zbiory dla modeli >= 7B-70B."
+    hardware: "2-8+ GPU z szybkim łączem (NVLink/PCIe Gen4+)."
+    tool: "PyTorch FSDP / FSDP2, Accelerate, Axolotl"
+    config_template: null
+    metrics:
+      - "peak VRAM per GPU"
+      - "tokeny/s na kartę i stabilność checkpointów rozproszonych"
+    common_errors:
+      - "Nieprawidłowa polityka owijania warstw (auto_wrap_policy) powodująca brak oszczędności VRAM."
+      - "Błędny zapis/odczyt rozproszonych checkpointów (wymagany spójny state_dict)."
+    source: "Zhao et al. (PyTorch FSDP, VLDB 2023); dokumentacja PyTorch FSDP"
+    status: "tylko opis"
+
+  - id: deepspeed_zero
+    name: "DeepSpeed ZeRO (Stage 1, 2, 3)"
+    family: scaling
+    when_to_use: "Gdy trenujesz duże modele na wielu GPU (lub z CPU offload) i potrzebujesz dojrzałego partycjonowania stanów optymalizatora, gradientów i parametrów."
+    when_not_to_use: "Na prostych małych biegach na jednym GPU, gdzie QLoRA/Unsloth są szybsze i prostsze w konfiguracji."
+    data_format: "Dowolny zbiór obsługiwany przez Transformers/TRL/Axolotl."
+    data_volume_hint: "Średnie i duże zbiory treningowe."
+    hardware: "2+ GPU (Stage 3 działa także z CPU offload przy dużej ilości RAM)."
+    tool: "DeepSpeed, Hugging Face Accelerate, Axolotl"
+    config_template: null
+    metrics:
+      - "VRAM per GPU"
+      - "przepustowość (TFLOPS / tokeny/s)"
+    common_errors:
+      - "Niespójność micro_batch_size i gradient_accumulation między konfigiem trenera a plikiem DeepSpeed JSON."
+      - "Włączony CPU offload na słabym łączu PCIe zabijający wydajność."
+    source: "Rajbhandari et al. (ZeRO, SC20); dokumentacja DeepSpeed"
+    status: "tylko opis"
+
+  - id: mixed_precision
+    name: "Mixed precision (bf16 / fp16 / fp8)"
+    family: scaling
+    when_to_use: "Praktycznie w każdym treningu na nowoczesnym GPU, aby zmniejszyć zużycie pamięci i przyspieszyć obliczenia 1.5-3x."
+    when_not_to_use: "bf16 nie jest sprzętowo wspierane na starszych GPU przed architekturą NVIDIA Ampere (wtedy ostrożne fp16 ze skalowaniem lub fp32)."
+    data_format: "Bez zmian w formacie danych."
+    data_volume_hint: "Każdy rozmiar zbioru."
+    hardware: "GPU NVIDIA Ampere+ (bf16), starsze GPU CUDA (fp16), Hopper/Blackwell (fp8), AMD ROCm (bf16/fp16)."
+    tool: "PyTorch AMP, Accelerate, Transformer Engine"
+    config_template: null
+    metrics:
+      - "stabilność normy gradientu (brak NaN/Inf)"
+      - "przyspieszenie kroku i spadek VRAM"
+    common_errors:
+      - "Overflow i loss=NaN w fp16 bez GradScaler (bf16 rozwiązuje ten problem dzięki szerszemu zakresowi wykładnika)."
+      - "Wymuszenie bf16 na GPU bez sprzętowego wsparcia (drastyczne spowolnienie)."
+    source: "Micikevicius et al. (Mixed Precision Training, ICLR 2018); dokumentacja PyTorch AMP"
+    status: "tylko opis"
+
+  - id: gradient_accumulation
+    name: "Gradient accumulation (akumulacja gradientów)"
+    family: scaling
+    when_to_use: "Gdy nie mieścisz docelowego batch size w VRAM i sumujesz gradienty z kilku małych mikro-batchy przed krokiem optymalizatora."
+    when_not_to_use: "W modelach z BatchNorm przy mikro-batchu równym 1 (statystyki BatchNorm stają się niestabilne)."
+    data_format: "Bez zmian w formacie danych."
+    data_volume_hint: "Każdy rozmiar zbioru."
+    hardware: "Każde GPU lub CPU."
+    tool: "PyTorch, Transformers, Accelerate, Axolotl"
+    config_template: null
+    metrics:
+      - "efektywny batch size = micro_batch * grad_accum * num_gpus"
+      - "stabilność krzywej loss"
+    common_errors:
+      - "Niedokładne dzielenie loss przez liczbę kroków akumulacji w ręcznej pętli PyTorch."
+      - "Błąd przy wznawianiu treningu w połowie kroku akumulacji (checkpoint zapisuj wyłącznie po pełnym kroku optymalizatora)."
+    source: "Dokumentacja PyTorch i Hugging Face Accelerate"
+    status: "tylko opis"
+
+  - id: gradient_checkpointing
+    name: "Gradient checkpointing (activation checkpointing)"
+    family: scaling
+    when_to_use: "Gdy podczas treningu z długim kontekstem lub większym modelem kończy się VRAM przez przechowywanie aktywacji z przejścia w przód."
+    when_not_to_use: "Gdy masz duży zapas wolnego VRAM i chcesz uniknąć ~20-30% narzutu czasu na ponowne przeliczanie aktywacji."
+    data_format: "Bez zmian w formacie danych."
+    data_volume_hint: "Każdy rozmiar zbioru."
+    hardware: "GPU o ograniczonym VRAM (8-24 GB)."
+    tool: "PyTorch (torch.utils.checkpoint), Transformers, Unsloth"
+    config_template: null
+    metrics:
+      - "spadek peak VRAM (często 40-60%)"
+      - "narzut czasu kroku (%)"
+    common_errors:
+      - "Pozostawienie use_cache=True w LLM podczas treningu (konflikt z gradient checkpointing)."
+      - "Brak use_reentrant=False powodujący ostrzeżenia lub błędy z PEFT/LoRA."
+    source: "Chen et al. (Training Deep Nets with Sublinear Memory Cost, 2016); dokumentacja PyTorch"
+    status: "tylko opis"
+
+  # =========================================================================
+  # 7. model_types (Typy modeli)
+  # =========================================================================
+  - id: llm
+    name: "Duże modele językowe (LLM)"
+    family: model_types
+    when_to_use: "Gdy zadanie dotyczy generowania tekstu, ekstrakcji strukturalnej, streszczania, tłumaczenia, kodu lub dialogu."
+    when_not_to_use: "Dla prostych tabel numerycznych (użyj GBDT) lub zadań, które bez problemu rozwiązuje sam prompting/RAG."
+    data_format: "JSONL (format messages / instrukcja-odpowiedź lub surowe teksty do pretrainingu)."
+    data_volume_hint: "SFT/LoRA: 500-50 000 przykładów; DPO: 1000-50 000 par."
+    hardware: "GPU 8-24 GB VRAM (QLoRA 3B-14B), >= 48 GB (LoRA/full FT), CPU wyłącznie dla małego przykładu edukacyjnego."
+    tool: "Axolotl, Unsloth, TRL, PEFT, Transformers"
+    config_template: "configs/llm/axolotl_qlora_sft.yaml"
+    metrics:
+      - "eval_loss vs baseline"
+      - "metryki zadaniowe (F1, exact match, poprawność schematu JSON)"
+    common_errors:
+      - "Ocenianie sukcesu wyłącznie po spadku train_loss bez porównania z baseline."
+      - "Użycie modelu o licencji badawczej w projekcie komercyjnym."
+    source: "Dokumentacja Hugging Face Transformers, TRL, Axolotl i Unsloth"
+    status: "szablon nieprzetestowany"
+
+  - id: embeddings_rerankers
+    name: "Embeddingi i rerankery"
+    family: model_types
+    when_to_use: "Gdy budujesz wyszukiwanie semantyczne, RAG, deduplikację lub dopasowanie zapytań do dokumentów w konkretnej domenie."
+    when_not_to_use: "Gdy gotowy model embeddingów (np. E5/BGE) połączony z BM25 już osiąga docelowy Recall@K."
+    data_format: "Pary (query, positive_doc) lub trójki (query, positive, hard_negative) w JSONL."
+    data_volume_hint: "1000 do 100 000 par/trójek z twardymi negatywami (hard negatives)."
+    hardware: "Pojedyncze GPU 8-24 GB VRAM."
+    tool: "Sentence-Transformers, FlagEmbedding, PyTorch"
+    config_template: null
+    metrics:
+      - "Recall@K / MRR@K / NDCG@K"
+    common_errors:
+      - "Brak twardych negatywów (model uczy się tylko trywialnych rozróżnień)."
+      - "Inny prefiks zapytań ('query:' / 'passage:') w treningu niż w wyszukiwarce."
+    source: "Reimers & Gurevych (Sentence-BERT, EMNLP 2019); dokumentacja Sentence-Transformers"
+    status: "tylko opis"
+
+  - id: classifiers
+    name: "Klasyfikatory (tekstowe i wieloklasowe)"
+    family: model_types
+    when_to_use: "Gdy przypisujesz wejście do stałego zestawu etykiet (sentymeny, routing zgłoszeń, detekcja spamu) przy bardzo niskim koszcie inferencji."
+    when_not_to_use: "Gdy zestaw klas stale się zmienia (rozważ zero-shot/prompting lub embeddingi) lub potrzebujesz uzasadnienia w języku naturalnym."
+    data_format: "CSV/JSONL z tekstem i kolumną label (pojedyncza lub lista etykiet multi-label)."
+    data_volume_hint: "Minimum 50-100 przykładów na klasę (zwykle 500-50 000 łącznie)."
+    hardware: "CPU lub pojedyncze GPU 4-16 GB VRAM."
+    tool: "Hugging Face Transformers (AutoModelForSequenceClassification), SetFit, scikit-learn"
+    config_template: null
+    metrics:
+      - "macro-F1 / weighted-F1"
+      - "macierz pomyłek i kalibracja prawdopodobieństw (ECE)"
+    common_errors:
+      - "Mierzenie accuracy na silnie niezbalansowanych klasach."
+      - "Niestratyfikowany podział train/val/test gubiący rzadkie klasy."
+    source: "Dokumentacja Hugging Face Sequence Classification i scikit-learn"
+    status: "tylko opis"
+
+  - id: multimodal_vlm
+    name: "Modele multimodalne i VLM (Vision-Language Models)"
+    family: model_types
+    when_to_use: "Gdy zadanie wymaga wspólnego rozumienia obrazu (np. skany dokumentów, wykresy, zdjęcia produktów) i instrukcji tekstowej."
+    when_not_to_use: "Dla precyzyjnej segmentacji pikselowej lub szybkiej klasyfikacji dużych wolumenów zdjęć (lepsze timm/MONAI)."
+    data_format: "JSONL z odwołaniami do plików obrazów i konwersacją/instrukcją tekstową."
+    data_volume_hint: "1000 do 50 000 par obraz-instrukcja."
+    hardware: "GPU >= 16-24 GB VRAM (QLoRA na enkoderze/projektorze i LLM)."
+    tool: "TRL, Unsloth, Axolotl, Transformers"
+    config_template: null
+    metrics:
+      - "dokładność ekstrakcji/odpowiedzi (ANLS, F1, exact match)"
+      - "odsetek halucynacji wizualnych"
+    common_errors:
+      - "Zbyt agresywne skalowanie rozdzielczości obrazu niszczące drobny tekst na dokumentach."
+      - "Wyciek tego samego dokumentu w różnych kadrach między train i test."
+    source: "Liu et al. (LLaVA, NeurIPS 2023); dokumentacja Hugging Face VLM"
+    status: "tylko opis"
+
+  - id: vision_classification
+    name: "Obrazy: klasyfikacja"
+    family: model_types
+    when_to_use: "Gdy przypisujesz cały obraz do jednej lub kilku kategorii (kontrola jakości, kategoryzacja zdjęć, screening)."
+    when_not_to_use: "Gdy musisz zlokalizować konkretne obiekty (detekcja) lub wyznaczyć maskę pikselową (segmentacja)."
+    data_format: "Katalogi ImageFolder (klasa/plik.jpg) lub manifest CSV/JSONL ze ścieżką obrazu i etykietą."
+    data_volume_hint: "Od 100 obrazów na klasę przy transfer learningu (timm) do dziesiątek tysięcy."
+    hardware: "Pojedyncze GPU 8-24 GB VRAM (małe modele także na CPU do testów)."
+    tool: "PyTorch, timm, torchvision"
+    config_template: "configs/vision/timm_classification.yaml"
+    metrics:
+      - "macro-F1 / top-1 accuracy / ROC-AUC"
+      - "macierz pomyłek per klasa"
+    common_errors:
+      - "Wyciek klatek z tego samego wideo lub obiektu między train i test."
+      - "Nieodpowiednie augmentacje zmieniające klasę (np. odbicie lustrzane cyfr lub stron ciała)."
+    source: "Dokumentacja timm (PyTorch Image Models) i PyTorch Vision"
+    status: "szablon nieprzetestowany"
+
+  - id: vision_detection
+    name: "Obrazy: detekcja obiektów"
+    family: model_types
+    when_to_use: "Gdy potrzebujesz zlokalizować i policzyć obiekty na obrazie za pomocą ramek (bounding boxes)."
+    when_not_to_use: "Gdy wystarczy etykieta całego obrazu (klasyfikacja) albo wymagany jest dokładny kontur obiektu (segmentacja)."
+    data_format: "Format COCO JSON lub YOLO txt (współrzędne ramek + klasy)."
+    data_volume_hint: "Minimum 200-500 obrazów i 100+ instancji na każdą klasę."
+    hardware: "GPU 8-24 GB VRAM."
+    tool: "PyTorch, torchvision, RT-DETR / Transformers, Ultralytics (sprawdź licencję AGPL!)"
+    config_template: null
+    metrics:
+      - "mAP@0.5 oraz mAP@0.5:0.95"
+      - "precision/recall per klasa i rozmiar obiektu"
+    common_errors:
+      - "Pomylenie formatu współrzędnych (xyxy vs xywh, znormalizowane vs piksele)."
+      - "Niezauważona licencja AGPL narzędzia w projekcie komercyjnym."
+    source: "Lin et al. (MS COCO, 2014); dokumentacja Hugging Face Object Detection"
+    status: "tylko opis"
+
+  - id: vision_segmentation
+    name: "Obrazy: segmentacja (w tym wolumeny 3D przez MONAI)"
+    family: model_types
+    when_to_use: "Gdy musisz wyznaczyć maskę każdego piksela lub woksela 3D (wolumeny 3D, inspekcja przemysłowa, zdjęcia satelitarne)."
+    when_not_to_use: "Gdy wystarczą ramki detekcji lub etykieta całego obrazu; przy danych wrażliwych pamiętaj o ograniczeniach prawnych."
+    data_format: "Pary obraz + maska (PNG/TIFF dla 2D, NIfTI/DICOM po anonimizacji dla 3D)."
+    data_volume_hint: "Od 50-100 dobrze opisanych wolumenów 3D / kilkuset obrazów 2D wzwyż."
+    hardware: "GPU 12-48 GB VRAM (segmentacja 3D wymaga patchowania i sporo VRAM)."
+    tool: "MONAI (2D/3D), PyTorch, Segmentation Models PyTorch, Transformers"
+    config_template: "configs/vision/monai_medical_seg.yaml"
+    metrics:
+      - "Dice score (DSC)"
+      - "IoU (Jaccard) oraz Hausdorff distance (HD95)"
+    common_errors:
+      - "Podział po plastrach (slices) zamiast po pacjencie powodujący ciężki wyciek danych."
+      - "Brak normalizacji intensywności (np. okno HU w CT) lub niespójny spacing wokseli."
+    source: "Dokumentacja MONAI (Project MONAI); Ronneberger et al. (U-Net, 2015)"
+    status: "szablon nieprzetestowany"
+
+  - id: vision_diffusion
+    name: "Obrazy: modele dyfuzyjne"
+    family: model_types
+    when_to_use: "Gdy adaptujesz generator obrazów do konkretnego stylu, produktu lub kontroli warunkowej (LoRA dla dyfuzji, ControlNet)."
+    when_not_to_use: "Gdy potrzebujesz klasyfikacji, pomiaru lub deterministycznej analizy obrazu."
+    data_format: "Katalog obrazów + podpisy tekstowe (captions w JSONL/metadata)."
+    data_volume_hint: "DreamBooth/LoRA stylu: 15-200 obrazów; szersze dostrojenie: 1000-50 000 par."
+    hardware: "GPU 12-24 GB VRAM (LoRA) lub >= 48 GB (pełny U-Net/DiT)."
+    tool: "Hugging Face Diffusers, PEFT, Accelerate"
+    config_template: null
+    metrics:
+      - "FID / KID na zbiorze kontrolnym"
+      - "CLIPScore i ślepa ocena jakościowa"
+    common_errors:
+      - "Przeuczenie stylu (over-baking) przy zbyt dużej liczbie kroków na małym zbiorze."
+      - "Słabe lub niespójne podpisy obrazów psujące sterowanie promptem."
+    source: "Ho et al. (DDPM, 2020); Rombach et al. (Latent Diffusion, CVPR 2022); Diffusers"
+    status: "tylko opis"
+
+  - id: audio_speech
+    name: "Audio i mowa (ASR, TTS, klasyfikacja dźwięku)"
+    family: model_types
+    when_to_use: "Gdy dostrajasz rozpoznawanie mowy (Whisper/Wav2Vec2) do słownictwa domenowego, klasyfikujesz zdarzenia akustyczne lub syntetyzujesz mowę."
+    when_not_to_use: "Gdy gotowy model ASR z promptem kontekstowym lub postprocessingiem tekstu osiąga docelowy WER."
+    data_format: "Manifest JSONL/Parquet ze ścieżkami WAV/FLAC (jednolita częstotliwość, np. 16 kHz) i transkrypcją lub etykietą."
+    data_volume_hint: "ASR fine-tuning: od 2-10 godzin nagrań z transkrypcją; klasyfikacja: kilkaset próbek na klasę."
+    hardware: "GPU 8-24 GB VRAM."
+    tool: "Hugging Face Transformers, Datasets (Audio), torchaudio, SpeechBrain"
+    config_template: null
+    metrics:
+      - "WER / CER (dla ASR)"
+      - "macro-F1 (klasyfikacja) / MOS (TTS)"
+    common_errors:
+      - "Wyciek tego samego mówcy między train i test (zawyżona ocena)."
+      - "Niespójna częstotliwość próbkowania, ucięte nagrania lub rozjazd interpunkcji w metryce WER."
+    source: "Radford et al. (Whisper, 2022); dokumentacja Hugging Face Audio"
+    status: "tylko opis"
+
+  - id: time_series_signals
+    name: "Szeregi czasowe i sygnały"
+    family: model_types
+    when_to_use: "Gdy prognozujesz wartości w czasie, wykrywasz anomalie w czujnikach lub klasyfikujesz przebiegi sygnałów (EKG, wibracje, telemetria)."
+    when_not_to_use: "Gdy dane nie mają zależności czasowej lub sezonowości (wtedy zwykłe dane tabelaryczne)."
+    data_format: "Parquet/CSV z kolumną znacznika czasu (timestamp), ID serii, cechami i wartością docelową."
+    data_volume_hint: "Minimum kilka pełnych cykli sezonowych lub kilkaset niezależnych okien sygnałowych."
+    hardware: "CPU (cechy okien + GBDT/statystyka) lub pojedyncze GPU (sieci 1D-CNN/Transformer)."
+    tool: "PyTorch, LightGBM, Nixtla/statsforecast, scikit-learn"
+    config_template: null
+    metrics:
+      - "MAE / RMSE / sMAPE / MASE"
+      - "porównanie z prostym baseline (seasonal naive)"
+    common_errors:
+      - "Losowy podział train/val/test zamiast podziału chronologicznego (wyciek przyszłości)."
+      - "Skalowanie cech na całym szeregu przed podziałem na train i test."
+    source: "Hyndman & Athanasopoulos (Forecasting: Principles and Practice); dokumentacja scikit-learn"
+    status: "tylko opis"
+
+  - id: tabular_gbdt
+    name: "Dane tabelaryczne (w tym gradient boosting / GBDT)"
+    family: model_types
+    when_to_use: "Domyślny wybór dla danych ustrukturyzowanych w tabelach (scoring, churn, ceny, wykrywanie oszustw, klasyfikacja i regresja)."
+    when_not_to_use: "Dla nieustrukturyzowanego tekstu, obrazów lub audio bez wcześniejszej ekstrakcji cech."
+    data_format: "CSV lub Parquet z kolumnami numerycznymi/kategorycznymi i kolumną docelową."
+    data_volume_hint: "Od kilkuset wierszy do dziesiątek milionów wierszy."
+    hardware: "CPU (bardzo szybkie w LightGBM/XGBoost/CatBoost); GPU opcjonalne przy milionach wierszy."
+    tool: "LightGBM, XGBoost, CatBoost, scikit-learn"
+    config_template: "configs/tabular_signals/gbdt_tabular_starter.yaml"
+    metrics:
+      - "ROC-AUC / PR-AUC / LogLoss / macro-F1 (klasyfikacja)"
+      - "RMSE / MAE / R2 (regresja)"
+    common_errors:
+      - "Wyciek celu (target leakage): cechy dostępne dopiero po fakcie albo kodowanie target encoding przed podziałem."
+      - "Brak podziału czasowego lub grupowego (np. ten sam klient w train i test)."
+    source: "Grinsztajn et al. (Why do tree-based models still outperform deep learning on tabular data, NeurIPS 2022)"
+    status: "szablon nieprzetestowany"
+
+  - id: reinforcement_learning
+    name: "Uczenie ze wzmocnieniem (RL)"
+    family: model_types
+    when_to_use: "Gdy agent podejmuje sekwencję decyzji w interaktywnym środowisku (symulator, sterowanie, gry, alokacja zasobów) i uczy się z sygnału nagrody."
+    when_not_to_use: "Gdy masz statyczny zbiór danych z etykietami (uczenie nadzorowane) lub brakuje szybkiego, bezpiecznego symulatora."
+    data_format: "Środowisko zgodne z Gymnasium (stan, akcja, nagroda, done) lub trajektorie offline RL."
+    data_volume_hint: "Od kilkuset tysięcy do milionów kroków interakcji ze środowiskiem."
+    hardware: "Wielordzeniowe CPU (symulatory) + opcjonalnie 1 GPU."
+    tool: "Stable-Baselines3, CleanRL, Gymnasium, RLlib"
+    config_template: null
+    metrics:
+      - "średni skumulowany zwrot (episodic return) w wielu seedach"
+      - "współczynnik sukcesu i stabilność polityki"
+    common_errors:
+      - "Testowanie tylko na jednym seedzie (wysoka wariancja w RL)."
+      - "Błędnie zaprojektowana funkcja nagrody (reward hacking)."
+    source: "Sutton & Barto (Reinforcement Learning: An Introduction); Stable-Baselines3"
+    status: "tylko opis"
+
+  # =========================================================================
+  # 8. generative_adversarial (Generatywne i adwersarialne)
+  # =========================================================================
+  - id: gan
+    name: "GAN (Generative Adversarial Networks)"
+    family: generative_adversarial
+    when_to_use: "Gdy potrzebujesz bardzo szybkiej, jednoetapowej generacji obrazów, super-rozdzielczości lub translacji domena-domena."
+    when_not_to_use: "Gdy ważniejsza jest stabilność treningu i różnorodność próbek (modele dyfuzyjne lub flow matching są stabilniejsze)."
+    data_format: "Zbiór obrazów (nieparowanych lub parowanych obraz-obraz)."
+    data_volume_hint: "Minimum kilka tysięcy obrazów (przy StyleGAN-ADA od ok. 1000)."
+    hardware: "1-4 GPU (16-48 GB VRAM)."
+    tool: "PyTorch, StyleGAN2-ADA / Pix2Pix"
+    config_template: null
+    metrics:
+      - "FID / Precision & Recall dystrybucji"
+      - "ocena wizualna pod kątem artefaktów"
+    common_errors:
+      - "Mode collapse: generator produkuje kilka niemal identycznych przykładów."
+      - "Nierównowaga między dyskryminatorem a generatorem."
+    source: "Goodfellow et al. (GAN, NeurIPS 2014); Karras et al. (StyleGAN2-ADA, 2020)"
+    status: "tylko opis"
+
+  - id: adversarial_robustness
+    name: "Trening odporny na ataki (adversarial training / robustness)"
+    family: generative_adversarial
+    when_to_use: "Gdy model działa w środowisku narażonym na celowe perturbacje wejścia lub manipulacje (bezpieczeństwo, wizja w systemach krytycznych)."
+    when_not_to_use: "W standardowych zadaniach bez modelu zagrożeń adwersarialnych (spada nieco dokładność na czystych danych i rośnie koszt treningu)."
+    data_format: "Standardowe dane etykietowane + generator perturbacji (FGSM/PGD) w pętli treningowej."
+    data_volume_hint: "Większy niż w zwykłym treningu (odporność wymaga więcej próbek)."
+    hardware: "GPU 16-48 GB VRAM (wielokrotne kroki PGD wydłużają epokę 3-10x)."
+    tool: "PyTorch, Foolbox, CleverHans, AutoAttack"
+    config_template: null
+    metrics:
+      - "clean accuracy vs robust accuracy (AutoAttack / PGD)"
+    common_errors:
+      - "Pozorne poczucie bezpieczeństwa przez gradient masking (zawsze weryfikuj AutoAttack)."
+      - "Zbyt słaby atak używany wyłącznie w treningu (np. samo FGSM prowadzi do catastrophic overfitting)."
+    source: "Madry et al. (ICLR 2018); Croce & Hein (AutoAttack, ICML 2020)"
+    status: "tylko opis"
+
+  - id: denoising_score_matching
+    name: "Denoising / score matching"
+    family: generative_adversarial
+    when_to_use: "Gdy budujesz lub analizujesz fundament modeli dyfuzyjnych uczących gradientu log-gęstości danych (score function) przy różnych poziomach szumu."
+    when_not_to_use: "Gdy możesz użyć gotowego, wyższopoziomowego potoku Diffusers lub flow matching."
+    data_format: "Ciągłe dane (obrazy, spektrogramy, współrzędne 3D/molekuły)."
+    data_volume_hint: "Dziesiątki tysięcy próbek dla sensownej jakości generacji."
+    hardware: "GPU >= 16-48 GB VRAM."
+    tool: "PyTorch, Diffusers"
+    config_template: null
+    metrics:
+      - "weighted denoising score matching loss"
+      - "FID / log-likelihood na zbiorze testowym"
+    common_errors:
+      - "Zły harmonogram poziomów szumu (noise schedule) powodujący artefakty przy małym szumie."
+      - "Brak EMA (Exponential Moving Average) wag podczas ewaluacji."
+    source: "Song et al. (Score-Based Generative Modeling through SDEs, ICLR 2021)"
+    status: "tylko opis"
+
+  - id: flow_matching
+    name: "Flow matching (rectified flow)"
+    family: generative_adversarial
+    when_to_use: "Gdy trenujesz nowoczesny model generatywny (obrazy, wideo, audio) z prostszymi trajektoriami transportu i mniejszą liczbą kroków próbkowania niż klasyczna dyfuzja."
+    when_not_to_use: "Dla danych czysto dyskretnych (tekst) bez przestrzeni ukrytej lub gdy masz zbyt mały zbiór."
+    data_format: "Obrazy/audio (często w przestrzeni ukrytej VAE) z opcjonalnym warunkowaniem tekstowym."
+    data_volume_hint: "Tysiące do milionów próbek (do fine-tuningu istniejącego modelu: kilkaset do kilku tysięcy)."
+    hardware: "GPU >= 24-80 GB VRAM."
+    tool: "PyTorch, Hugging Face Diffusers (FlowMatchEulerDiscreteScheduler)"
+    config_template: null
+    metrics:
+      - "velocity prediction MSE loss"
+      - "FID / jakość przy małej liczbie kroków (NFE)"
+    common_errors:
+      - "Nieprawidłowe próbkowanie kroków czasu t (np. brak logit-normal sampling dla stabilności)."
+      - "Brak EMA wag przy ocenie jakości generacji."
+    source: "Lipman et al. (Flow Matching, ICLR 2023); Liu et al. (Rectified Flow, ICLR 2023)"
+    status: "tylko opis"
+
+  - id: consistency_models
+    name: "Modele spójności (consistency models)"
+    family: generative_adversarial
+    when_to_use: "Gdy chcesz zdestylować lub wytrenować model generatywny tworzący próbki w 1-4 krokach zamiast 20-50 kroków klasycznej dyfuzji."
+    when_not_to_use: "Gdy najwyższa wierność detali jest ważniejsza niż ekstremalnie niska latencja generacji."
+    data_format: "Dane ciągłe (obrazy/audio) lub pretrenowany model dyfuzyjny nauczyciela (consistency distillation)."
+    data_volume_hint: "Tysiące do milionów próbek."
+    hardware: "GPU >= 24-80 GB VRAM."
+    tool: "PyTorch, Hugging Face Diffusers (LCM / Consistency)"
+    config_template: null
+    metrics:
+      - "FID przy 1, 2 i 4 krokach inferencji"
+      - "latencja generacji"
+    common_errors:
+      - "Niestabilny harmonogram dyskretyzacji i brak odpowiedniego wygładzania wag nauczyciela/EMA."
+      - "Zbyt agresywne zejście do 1 kroku bez weryfikacji utraty detali."
+    source: "Song et al. (Consistency Models, ICML 2023)"
+    status: "tylko opis"
+
+  # =========================================================================
+  # 9. metric_learning (Uczenie metryk i ranking)
+  # =========================================================================
+  - id: triplet_loss
+    name: "Triplet loss"
+    family: metric_learning
+    when_to_use: "Gdy uczysz przestrzeń embeddingów na trójkach (anchor, positive, negative), np. rozpoznawanie produktów, sygnatur lub podobnych dokumentów."
+    when_not_to_use: "Gdy możesz użyć InfoNCE z in-batch negatives, które zwykle skaluje się i zbiega stabilniej."
+    data_format: "Trójki (anchor, positive, negative) lub etykiety klas z online hard-negative mining."
+    data_volume_hint: "Minimum kilka tysięcy trójek lub kilkaset klas po >= 5 próbek."
+    hardware: "Pojedyncze GPU 8-24 GB VRAM."
+    tool: "PyTorch (TripletMarginLoss), pytorch-metric-learning, Sentence-Transformers"
+    config_template: null
+    metrics:
+      - "Recall@1 / Recall@5 / mAP@R"
+    common_errors:
+      - "Brak doboru półtwardych negatywów (semi-hard mining): albo loss szybko spada do 0, albo trening się zapada."
+      - "Brak normalizacji L2 embeddingów przy nieodpowiednim marginesie."
+    source: "Schroff et al. (FaceNet, CVPR 2015); pytorch-metric-learning"
+    status: "tylko opis"
+
+  - id: arcface_cosface
+    name: "ArcFace i CosFace (angular margin losses)"
+    family: metric_learning
+    when_to_use: "Gdy potrzebujesz wysoce dyskryminacyjnych embeddingów klasowych z marginesem kątowym (weryfikacja biometryczna, re-identyfikacja, duża liczba klas wizualnych)."
+    when_not_to_use: "Gdy brakuje identyfikatorów klas lub gdy zadanie dotyczy danych osobowych biometrycznych bez podstawy prawnej (RODO)."
+    data_format: "Obrazy/próbki z identyfikatorami klas (wiele próbek na każdą klasę)."
+    data_volume_hint: "Minimum kilkaset klas i kilka tysięcy próbek."
+    hardware: "GPU 12-24 GB VRAM."
+    tool: "PyTorch, pytorch-metric-learning, timm"
+    config_template: null
+    metrics:
+      - "TAR@FAR / EER / Recall@1 na niewidzianych tożsamościach"
+    common_errors:
+      - "Zbyt duży margines kątowy od pierwszego kroku (brak rozgrzewki) powodujący dywergencję."
+      - "Wyciek tych samych klas/obiektów między zbiorem treningowym a testowym."
+    source: "Deng et al. (ArcFace, CVPR 2019); Wang et al. (CosFace, CVPR 2018)"
+    status: "tylko opis"
+
+  - id: infonce
+    name: "InfoNCE (Multiple Negatives Ranking / kontrastowa strata)"
+    family: metric_learning
+    when_to_use: "Domyślna funkcja straty dla nowoczesnych modeli embeddingów (RAG, retrieval, multimodalne pary tekst-obraz), wykorzystująca inne próbki w batchu jako negatywy."
+    when_not_to_use: "Gdy batch zawiera wiele fałszywych negatywów (np. te same klasy bez maskowania)."
+    data_format: "Pary (query, positive) z opcjonalnymi twardymi negatywami w JSONL."
+    data_volume_hint: "Minimum 1000-5000 par; im większy batch (lub GradCache), tym lepsze wyniki."
+    hardware: "GPU 8-24 GB VRAM (z GradCache nawet przy ograniczonym VRAM)."
+    tool: "Sentence-Transformers (MultipleNegativesRankingLoss), PyTorch"
+    config_template: null
+    metrics:
+      - "Recall@K / MRR@10 / NDCG@10"
+    common_errors:
+      - "Mały batch size bez twardych negatywów osłabiający uczenie."
+      - "Fałszywe negatywy w batchu (duplikaty tego samego zapytania w jednym batchu)."
+    source: "van den Oord et al. (CPC / InfoNCE, 2018); dokumentacja Sentence-Transformers"
+    status: "tylko opis"
+
+  - id: ranking_losses
+    name: "Funkcje rankingowe (ListNet, LambdaRank, MarginRankingLoss)"
+    family: metric_learning
+    when_to_use: "Gdy bezpośrednio porządkujesz listę kandydatów (reranker w RAG, wyszukiwarki, systemy rekomendacyjne) i liczy się kolejność na górze listy."
+    when_not_to_use: "Gdy nie masz etykiet relewancji lub kolejności kandydatów dla zapytań."
+    data_format: "Grupy (query_id, lista kandydatów z oceną relewancji 0..N lub parami lepszy/gorszy)."
+    data_volume_hint: "Minimum 500-1000 zapytań z wieloma kandydatami na zapytanie."
+    hardware: "CPU (LightGBM LambdaRank) lub pojedyncze GPU (Cross-Encoder reranker)."
+    tool: "LightGBM (lambdarank), Sentence-Transformers (CrossEncoder), PyTorch"
+    config_template: null
+    metrics:
+      - "NDCG@10 / MAP / MRR@10"
+    common_errors:
+      - "Podział train/test po parach zamiast po query_id (wyciek zapytania)."
+      - "Brak uwzględnienia biasu pozycji (position bias) z logów kliknięć."
+    source: "Burges (LambdaMART, 2010); dokumentacja LightGBM i Sentence-Transformers"
+    status: "tylko opis"
+
+  # =========================================================================
+  # 10. imitation (Naśladowanie)
+  # =========================================================================
+  - id: behavioral_cloning
+    name: "Behavioral cloning (klonowanie zachowań)"
+    family: imitation
+    when_to_use: "Gdy masz nagrania poprawnych demonstracji eksperta (stan -> akcja) i chcesz szybko zbudować politykę bazową bez interakcji ze środowiskiem."
+    when_not_to_use: "Gdy agent w produkcji często trafia w stany nieobecne w demonstracjach (błąd się kumuluje: covariate shift)."
+    data_format: "Trajektorie par (obserwacja/stan, akcja eksperta)."
+    data_volume_hint: "Minimum kilkadziesiąt do kilku tysięcy zróżnicowanych trajektorii."
+    hardware: "CPU lub pojedyncze GPU 8-24 GB VRAM."
+    tool: "imitation (Python), PyTorch, LeRobot"
+    config_template: null
+    metrics:
+      - "współczynnik sukcesu w środowisku (rollout success rate)"
+      - "błąd predykcji akcji (MSE / cross-entropy)"
+    common_errors:
+      - "Ocena wyłącznie na błędzie offline zamiast w zamkniętej pętli środowiska."
+      - "Wielomodalne akcje eksperta uśredniane przez zwykłe MSE (np. ominięcie przeszkody z lewej i prawej daje jazdę prosto)."
+    source: "Pomerleau (ALVINN, 1989); biblioteka imitation"
+    status: "tylko opis"
+
+  - id: dagger
+    name: "DAgger (Dataset Aggregation)"
+    family: imitation
+    when_to_use: "Gdy behavioral cloning zawodzi przez kumulację błędów (covariate shift), a masz dostęp do eksperta (lub wyroczni) potrafiącego korygować akcje na bieżąco."
+    when_not_to_use: "Gdy nie możesz odpytywać eksperta w trakcie zbierania nowych stanów albo bezpieczne testowanie niedoskonałej polityki jest niemożliwe."
+    data_format: "Rosnący agregowany zbiór par (stan odwiedzony przez politykę, poprawna akcja eksperta)."
+    data_volume_hint: "Kilka do kilkunastu iteracji zbierania trajektorii."
+    hardware: "CPU + symulator + opcjonalnie 1 GPU."
+    tool: "imitation (Python), PyTorch, Gymnasium"
+    config_template: null
+    metrics:
+      - "wzrost współczynnika sukcesu między iteracjami DAgger"
+      - "liczba interwencji eksperta na epizod"
+    common_errors:
+      - "Nadmierne obciążenie ludzkiego eksperta przy zbyt częstym próbkowaniu stanów."
+      - "Utrata starych poprawnych demonstracji zamiast ich agregacji."
+    source: "Ross et al. (DAgger, AISTATS 2011); biblioteka imitation"
+    status: "tylko opis"
+
+  - id: inverse_rl
+    name: "Odwrotne RL (Inverse Reinforcement Learning, IRL)"
+    family: imitation
+    when_to_use: "Gdy chcesz odtworzyć ukrytą funkcję nagrody eksperta z jego demonstracji, aby potem uogólnić zachowanie na zmodyfikowane środowiska."
+    when_not_to_use: "Gdy wystarczy samo odtworzenie polityki w stałym środowisku (behavioral cloning lub GAIL są prostsze)."
+    data_format: "Demonstracje eksperta + interaktywny symulator środowiska."
+    data_volume_hint: "Kilkadziesiąt do kilku tysięcy optymalnych trajektorii."
+    hardware: "Wielordzeniowe CPU + 1 GPU."
+    tool: "imitation (AIRL / MCE-IRL), PyTorch, Gymnasium"
+    config_template: null
+    metrics:
+      - "jakość polityki wytrenowanej na odzyskanej nagrodzie (także w zmienionym środowisku)"
+    common_errors:
+      - "Niejednoznaczność funkcji nagrody (wiele różnych nagród wyjaśnia te same demonstracje)."
+      - "Wysoki koszt obliczeniowy zagnieżdżonej pętli RL wewnątrz IRL."
+    source: "Ng & Russell (ICML 2000); Ziebart et al. (MaxEnt IRL, 2008)"
+    status: "tylko opis"
+
+  - id: gail
+    name: "GAIL (Generative Adversarial Imitation Learning)"
+    family: imitation
+    when_to_use: "Gdy chcesz naśladować rozkład zachowań eksperta bez jawnego projektowania funkcji nagrody i bez aktywnego eksperta (jak w DAgger)."
+    when_not_to_use: "Gdy nie masz szybkiego symulatora (GAIL wymaga wielu interakcji online) lub trening adwersarialny jest zbyt niestabilny."
+    data_format: "Trajektorie eksperta (stan, akcja) + środowisko Gymnasium."
+    data_volume_hint: "Kilkadziesiąt trajektorii eksperta + setki tysięcy kroków interakcji w symulatorze."
+    hardware: "Wielordzeniowe CPU + 1 GPU."
+    tool: "imitation (GAIL), Stable-Baselines3, PyTorch"
+    config_template: null
+    metrics:
+      - "rzeczywisty zwrot / współczynnik sukcesu polityki (nie sam loss dyskryminatora)"
+    common_errors:
+      - "Dyskryminator zbyt łatwo odróżnia politykę od eksperta (zanikający sygnał nagrody)."
+      - "Słaba efektywność próbkowa (sample inefficiency) w drogich środowiskach."
+    source: "Ho & Ermon (GAIL, NeurIPS 2016); biblioteka imitation"
+    status: "tylko opis"
+
+  # =========================================================================
+  # 11. reasoning (Modele rozumujące)
+  # =========================================================================
+  - id: process_reward_model
+    name: "Process Reward Model (PRM)"
+    family: reasoning
+    when_to_use: "Gdy chcesz oceniać poprawność każdego pośredniego kroku rozumowania (matematyka, kod, analiza wieloetapowa) do best-of-N lub RL."
+    when_not_to_use: "Gdy nie masz etykiet na poziomie kroków lub zadania są jednoetapowe (wystarczy prosty weryfikator wyniku)."
+    data_format: "JSONL z pytaniem, listą kroków rozumowania i etykietą poprawności dla każdego kroku."
+    data_volume_hint: "Kilka do kilkudziesięciu tysięcy oznaczonych kroków (np. przez Monte Carlo rollouts)."
+    hardware: "GPU >= 16-24 GB VRAM."
+    tool: "TRL (PRMTrainer), Transformers"
+    config_template: null
+    metrics:
+      - "dokładność wykrywania pierwszego błędnego kroku (step-level F1 / AUC)"
+      - "poprawa pass@1 z best-of-N rerankingiem"
+    common_errors:
+      - "Kosztowne lub zaszumione etykietowanie kroków pośrednich."
+      - "Błędna segmentacja kroków niezgodna z formatem generacji modelu w produkcji."
+    source: "Lightman et al. (Let's Verify Step by Step, ICLR 2024); dokumentacja TRL PRMTrainer"
+    status: "tylko opis"
+
+  - id: rejection_sampling_ft
+    name: "Rejection Sampling Fine-Tuning (RFT)"
+    family: reasoning
+    when_to_use: "Gdy masz automatyczny weryfikator poprawności odpowiedzi: generujesz wiele kandydatów na prompt, zachowujesz wyłącznie zweryfikowane rozwiązania i robisz na nich SFT."
+    when_not_to_use: "Gdy brakuje wiarygodnego weryfikatora albo bazowy model ma zerową skuteczność (nie generuje żadnej poprawnej próbki)."
+    data_format: "Prompty + weryfikator wyniku -> przefiltrowany zbiór SFT (JSONL)."
+    data_volume_hint: "Minimum 1000+ zweryfikowanych, różnorodnych ścieżek rozwiązania."
+    hardware: "GPU 16-48 GB VRAM (inferencja batchowa vLLM + SFT QLoRA/LoRA)."
+    tool: "vLLM, Axolotl, TRL (SFTTrainer)"
+    config_template: null
+    metrics:
+      - "pass@1 i pass@K na zbiorze testowym"
+      - "różnorodność zachowanych rozwiązań (unikanie jednego szablonu)"
+    common_errors:
+      - "Fałszywie pozytywne ścieżki: poprawna końcowa liczba po błędnym rozumowaniu (false-positive reasoning)."
+      - "Nadmierna reprezentacja łatwych zadań, dla których model wygenerował wiele poprawnych próbek."
+    source: "Yuan et al. (Scaling Relationship on Learning Mathematical Reasoning with LLMs, 2023)"
+    status: "tylko opis"
+
+  - id: star
+    name: "STaR (Self-Taught Reasoner)"
+    family: reasoning
+    when_to_use: "Gdy iteracyjnie wzmacniasz rozumowanie łańcuchem myśli: dla nieudanych zadań generujesz racjonalizację z podpowiedzią poprawnej odpowiedzi, a potem dotrenowujesz model."
+    when_not_to_use: "Gdy nie masz wiarygodnych odpowiedzi wzorcowych (ground truth) do weryfikacji poprawności."
+    data_format: "JSONL z pytaniami i znanymi poprawnymi odpowiedziami końcowymi."
+    data_volume_hint: "Minimum 1000-10 000 zadań z weryfikowalną odpowiedzią."
+    hardware: "GPU >= 16-48 GB VRAM."
+    tool: "vLLM + TRL/Axolotl (iteracyjna pętla generacji i SFT)"
+    config_template: null
+    metrics:
+      - "pass@1 po każdej iteracji STaR na zbiorze walidacyjnym"
+    common_errors:
+      - "Model uczy się zgadywać po wskazówce bez prawdziwego rozumowania (rationalization shortcut)."
+      - "Przeuczenie przy dotrenowywaniu z poprzedniego checkpointu zamiast startu z modelu bazowego na skumulowanych danych."
+    source: "Zelikman et al. (STaR, NeurIPS 2022)"
+    status: "tylko opis"
+
+  # =========================================================================
+  # 12. non_training_alternatives (Alternatywy bez treningu)
+  # =========================================================================
+  - id: prompting
+    name: "Prompting (few-shot, instrukcje systemowe, structured outputs)"
+    family: non_training_alternatives
+    when_to_use: "Zawsze jako pierwszy, najtańszy krok i obowiązkowy baseline dla zadań LLM, szczególnie przy < 100 przykładach lub szybkim prototypowaniu."
+    when_not_to_use: "Gdy po solidnym dopracowaniu promptu, few-shot i schematu wyjścia nadal brakuje jakości, latencja/koszt tokenów są za wysokie lub wymagasz małego modelu lokalnego."
+    data_format: "Zestaw testowy (50-500 przykładów) + 3-10 przykładów wzorcowych (few-shot)."
+    data_volume_hint: "Zero danych treningowych; minimum 30-100 przykładów do wiarygodnej ewaluacji."
+    hardware: "Brak wymogu treningowego GPU (lokalna inferencja lub API zgodne z polityką prywatności)."
+    tool: "Dowolny LLM z obsługą structured outputs / JSON Schema, ewaluacja w Pythonie"
+    config_template: null
+    metrics:
+      - "metryka zadania na zbiorze testowym (punkt odniesienia / baseline)"
+      - "koszt i latencja na zapytanie"
+    common_errors:
+      - "Brak stałego zbioru ewaluacyjnego (zmiany promptu oceniane 'na oko')."
+      - "Wyciek przykładów ze zbioru testowego do przykładów few-shot w prompcie."
+    source: "Brown et al. (GPT-3 In-Context Learning, NeurIPS 2020)"
+    status: "tylko opis"
+
+  - id: rag
+    name: "RAG (Retrieval-Augmented Generation)"
+    family: non_training_alternatives
+    when_to_use: "Zawsze przed treningiem, gdy zadanie polega na odpowiadaniu na podstawie zewnętrznych, często aktualizowanych lub prywatnych dokumentów wymagających cytowań."
+    when_not_to_use: "Gdy problemem nie jest brak wiedzy w kontekście, lecz zmiana stylu, formatu, języka lub głęboka adaptacja zachowania modelu."
+    data_format: "Kolekcja dokumentów podzielona na fragmenty (chunki) + metadane i zbiór zapytań testowych."
+    data_volume_hint: "Od 10 dokumentów do milionów fragmentów bez treningu wag LLM."
+    hardware: "CPU lub małe GPU do modelu embeddingów + inferencja LLM."
+    tool: "Sentence-Transformers / BM25 (wyszukiwanie hybrydowe), Qdrant / FAISS / SQLite-vec"
+    config_template: null
+    metrics:
+      - "Recall@K wyszukiwania (oddzielnie od generacji!)"
+      - "wierność odpowiedzi wobec źródeł (faithfulness / groundedness)"
+    common_errors:
+      - "Zły podział na chunki rozcinający tabele i nagłówki."
+      - "Brak osobnej ewaluacji etapu wyszukiwania (słaby retrieval zrzucany na winę LLM)."
+    source: "Lewis et al. (RAG, NeurIPS 2020)"
+    status: "tylko opis"
+
+  # =========================================================================
+  # 13. frameworks (Narzędzia i frameworki treningowe) - karty narzędziowe
+  # =========================================================================
+  - id: unsloth
+    name: "Unsloth: szybki fine-tuning LLM/VLM"
+    family: frameworks
+    when_to_use: "Gdy chcesz wytrenować LoRA/QLoRA na ograniczonym sprzęcie (8-16 GB VRAM) szybciej i z mniejszym zużyciem pamięci niż standardowe Trainer; także modele wizyjno-językowe (VLM)."
+    when_not_to_use: "Gdy zależy Ci na w 100% standardowej, domyślnej ścieżce Hugging Face bez patchowanych warstw (patchowanie może kolidować z nietypowymi architekturami)."
+    data_format: "JSONL/Parquet w formacie czatu (messages z rolami) albo pary wybrane/odrzucone dla preferencji."
+    data_volume_hint: "Od kilkuset par do setek tysięcy; e2e educational: 0.5-50 tys. przykładów."
+    hardware: "GPU NVIDIA 8-24 GB VRAM (QLoRA 4-bit); 24 GB+ dla LoRA bf16 na 7-14B; Apple Silicon przez MLX."
+    tool: "unsloth (open source), transformers, peft, trl"
+    config_template: null
+    metrics:
+      - "samples/s i VRAM na smoke teście (porównanie z baseline Trainer)"
+      - "metryka zadaniowa + win-rate względem modelu bazowego"
+    common_errors:
+      - "Niedopasowane wersje unsloth do wersji torch/CUDA (zależności poza pip: flash-attn, bitsandbytes)."
+      - "Założenie, że batch większy = szybciej: karta może być compute-bound, nie VRAM-bound (zwiększanie batch po prostu spowalnia)."
+    source: "Dokumentacja unslothai/unsloth (open source)"
+    status: "tylko opis"
+
+  - id: axolotl
+    name: "Axolotl: deklaratywny trening z configem YAML"
+    family: frameworks
+    when_to_use: "Gdy chcesz powtarzalne eksperymenty sterowane konfiguracją YAML (SFT, DPO, LoRA/QLoRA, multi-GPU), zamiast pisania pętli treningowej ręcznie."
+    when_not_to_use: "Gdy potrzebujesz nietypowej pętli treningowej albo najnowszych typów zadań, których Axolotl jeszcze nie wspiera."
+    data_format: "JSONL (messages, field: texts lub sharegpt), konfiguracja datasetu w YAML."
+    data_volume_hint: "Tysiące do milionów przykładów; brak sensownego minimum."
+    hardware: "1-8 GPU NVIDIA (single, DDP, FSDP); wymaga VRAM zgodnego z wybraną metodą (QLoRA od 8 GB)."
+    tool: "axolotl (EleutherAI), transformers, peft, deepspeed, flash-attn"
+    config_template: null
+    metrics:
+      - "loss train/val, metryka zadaniowa na stałym secie ewaluacyjnym"
+      - "czas biegu i VRAM na smoke teście"
+    common_errors:
+      - "Pomylenie formatów datasetu (alpaca vs sharegpt vs messages) w konfiguracji."
+      - "flash-attn niedostępne dla wybranej karty/sterownika: wymagany fallback do sdpa (attn_implementation: sdpa)."
+    source: "Dokumentacja axolotl (EleutherAI)"
+    status: "tylko opis"
+
+  - id: trl
+    name: "TRL: SFT/DPO/PPO/GRPO z Hugging Face"
+    family: frameworks
+    when_to_use: "Gdy chcesz standardowe trainery z ekosystemu HF (SFTTrainer, DPOTrainer, ORPOTrainer, GRPOTrainer, RewardTrainer) z pełną kontrolą kodu i integracją peft."
+    when_not_to_use: "Gdy liczy się maksymalna szybkość/VRAM na małej karcie (wtedy Unsloth) albo chcesz konfigurację YAML bez kodu (Axolotl/LLaMA-Factory)."
+    data_format: "JSONL w formacie czatu albo pary preferencji (chosen/rejected); gotowe datasety z HF Hub."
+    data_volume_hint: "Kilkaset do setek tysięcy przykładów zależnie od zadania."
+    hardware: "GPU 8-24 GB VRAM dla LoRA/QLoRA; więcej dla full-finetuning; GRPO wymaga generowania odpowiedzi (droższy krok)."
+    tool: "trl (Hugging Face), transformers, peft, accelerate"
+    config_template: null
+    metrics:
+      - "loss treningowy/walidacyjny, nagroda (RL), margines preferencji (DPO)"
+      - "metryka zadaniowa + win-rate względem baseline"
+    common_errors:
+      - "Zbyt agresywny learning rate przy RL (PPO/GRPO): kolaps do pustych/degenerowanych odpowiedzi."
+      - "Złe mapowanie kolumn datasetu na format trainera (kolumna 'text' vs 'messages')."
+    source: "Dokumentacja TRL (Hugging Face)"
+    status: "tylko opis"
+
+  - id: llama_factory
+    name: "LLaMA-Factory: zunifikowany fine-tuning przez UI"
+    family: frameworks
+    when_to_use: "Gdy wolisz interfejs WWW i CLI zamiast pisania kodu; obsługuje wiele rodzin modeli i typów zadań (SFT, preferencje) z gotowymi szablonami czatu."
+    when_not_to_use: "Gdy potrzebujesz niestandardowej pętli treningowej, dziennego debugowania kodu albo nietypowej architektury spoza listy wspieranych."
+    data_format: "JSONL/CSV w formatach alpaca/sharegpt wg dokumentacji; dataset zarejestrowany w dataset_info.json."
+    data_volume_hint: "Kilkaset do setek tysięcy przykładów."
+    hardware: "GPU NVIDIA od 8 GB VRAM (QLoRA); obsługuje multi-GPU."
+    tool: "LLaMA-Factory (open source), transformers, peft"
+    config_template: null
+    metrics:
+      - "loss treningowy/walidacyjny, metryka zadaniowa"
+      - "porównanie z baseline przed/bieżącym configiem"
+    common_errors:
+      - "Niedopasowany szablon czatu do modelu (template) psujący format wejścia."
+      - "Rejestracja datasetu bez weryfikacji schematu (ciche puste przykłady)."
+    source: "Dokumentacja LLaMA-Factory (open source)"
+    status: "tylko opis"
+
+  - id: peft_lib
+    name: "peft: referencyjna biblioteka metod PEFT"
+    family: frameworks
+    when_to_use: "Gdy chcesz LoRA, LoHa, LoKr, IA3, P-Tuning, prompt tuning, wymianę i łączenie adapterów bez pisania własnych warstw; baza, na której stoją TRL/Axolotl."
+    when_not_to_use: "Gdy framework wyższego poziomu (Unsloth/Axolotl) już dostarcza PEFT i nie potrzebujesz niskopoziomowej kontroli."
+    data_format: "Dowolny format zadania; peft operuje na warstwach modelu, nie na danych."
+    data_volume_hint: "Zależnie od zadania; peft nie ogranicza objętości danych."
+    hardware: "Dowolne (LoRA na CPU możliwa dla małych modeli); QLoRA wymaga GPU z bitsandbytes."
+    tool: "peft (Hugging Face), transformers"
+    config_template: null
+    metrics:
+      - "metryka zadaniowa; porównanie pełnego fine-tuningu vs adapter"
+      - "liczba trenowanych parametrów (trainable %)"
+    common_errors:
+      - "Nieustawienie target_modules dla konkretnej architektury (domyślne wartoje nie zawsze trafiają)."
+      - "Zapisanie samego adaptera bez bazowych wag i próba samodzielnej dystrybucji."
+    source: "Dokumentacja peft (Hugging Face)"
+    status: "tylko opis"
+
+  - id: mlx_framework
+    name: "MLX / mlx-lm: fine-tuning na Apple Silicon"
+    family: frameworks
+    when_to_use: "Gdy trenujesz na Macu (M1-M4): natywny framework Apple z mlx-lm do LoRA fine-tuningu modeli językowych lokalnie."
+    when_not_to_use: "Gdy potrzebujesz ekosystemu bitsandbytes/flash-attn (nie istnieją na Apple); QLoRA 4-bit przez bnb jest niedostępny."
+    data_format: "JSONL w formacie czatu (mlx-lm oczekuje pól zgodnych z dokumentacją)."
+    data_volume_hint: "Kilkaset do dziesiątek tysięcy przykładów na modelach 1-8B."
+    hardware: "Apple Silicon (M1-M4); pamięć współdzielona: budżet treningowy to ułamek RAM (orientacyjnie 0.75)."
+    tool: "mlx, mlx-lm (Apple)"
+    config_template: null
+    metrics:
+      - "loss treningowy/walidacyjny, metryka zadaniowa"
+      - "czas biegu i zużycie pamięci (Activity Monitor)"
+    common_errors:
+      - "Zakładanie osobnej VRAM: na Macu pamięć współdzieli system; brak bufora na swap."
+      - "Wersje mlx-lm niedopasowane do formatu adapterów przy eksporcie do GGUF."
+    source: "Dokumentacja MLX i mlx-lm (Apple)"
+    status: "tylko opis"
+
+  - id: lm_eval
+    name: "lm-evaluation-harness: benchmarki po treningu"
+    family: frameworks
+    when_to_use: "Gdy chcesz porównać model przed/po fine-tuningu na standardowych benchmarkach i sprawdzić, czy trening nie zepsuł zdolności bazowych."
+    when_not_to_use: "Gdy wynik decyduje wyłącznie o Twoim zadaniu domenowym (benchmark nie zastępuje ewaluacji na własnych danych)."
+    data_format: "Gotowe zadania benchmarkowe (zero-shot/few-shot); własne zadania jako YAML."
+    data_volume_hint: "Kilka do kilkudziesięciu zadań; czas biegu zależy od długości kontekstu."
+    hardware: "GPU przyspiesza bieg; małe modele przechodzą na CPU."
+    tool: "lm-evaluation-harness (EleutherAI), transformers, vLLM (opcjonalnie)"
+    config_template: null
+    metrics:
+      - "wyniki zadań few-shot przed/po treningu (regresja zdolności bazowych)"
+      - "perplexity na stałych zbiorach"
+    common_errors:
+      - "Porównywanie wyników między różnymi promptami/formatami zadań (zmiana template = zmiana wyniku)."
+      - "Używanie benchmarku z wyciekiem danych treningowych do benchmarku (kontaminacja)."
+    source: "Dokumentacja lm-evaluation-harness (EleutherAI)"
+    status: "tylko opis"
+
+  - id: inference_serving
+    name: "Serwowanie modelu: vLLM, llama.cpp, TGI"
+    family: frameworks
+    when_to_use: "Gdy model jest wytrenowany i trzeba go uruchomić tanio/szybko: serwer inferencji (vLLM/TGI) albo lokalny runtime (llama.cpp/GGUF)."
+    when_not_to_use: "Gdy testujesz interaktywnie pojedyncze prompty (wystarczy transformers pipeline) albo zależy Ci na funkcjach wyłącznie chmurowych API."
+    data_format: "Wagi modelu (safetensors/GGUF/EXL); brak wymagań na dane treningowe."
+    data_volume_hint: "Nie dotyczy (faza wdrożenia)."
+    hardware: "CPU dla skwantyzowanych GGUF; GPU dla vLLM (batching, KV-cache)."
+    tool: "vLLM, llama.cpp, text-generation-inference (TGI), LM Studio"
+    config_template: null
+    metrics:
+      - "tok/s na zapytanie, latencja P50/P95, koszt na 1k zapytań"
+      - "spójność wyników względem ewaluacji przed wdrożeniem"
+    common_errors:
+      - "Różnice kwantyzacji między formatami: model przetestowany w bf16, wdrożony w 4-bit bez ponownej ewaluacji."
+      - "Brak testu świeżo wdrożonego modelu na stałym secie smoke (config serwera zmienia format promptu)."
+    source: "Dokumentacje vLLM i llama.cpp"
+    status: "tylko opis"
+
+  - id: llm_as_judge_eval
+    name: "Sędzia LLM: ocena odpowiedzi wg rubryki"
+    family: frameworks
+    when_to_use: "Gdy metryka zadaniowa jest trudna do zautomatyzowania (styl, pomocność) i chcesz skalowalną ocenę odpowiedzi z mocniejszym modelem + win-rate względem baseline."
+    when_not_to_use: "Gdy sędzia nie jest w żaden sposób kalibrowany; przy decyzjach o wysokich stawkach bez ludzkiego przeglądu próby."
+    data_format: "Pary (odpowiedź kandydata vs baseline) + rubryka oceny w promptcie."
+    data_volume_hint: "Od 50-100 porównań dla wiarygodnego win-rate; więcej dla istotnych decyzji."
+    hardware: "Dostęp do mocniejszego modelu (API albo lokalny duży model)."
+    tool: "Dowolny LLM jako sędzia + skrypt oceniający; distilabel, promptfoo"
+    config_template: null
+    metrics:
+      - "win-rate względem baseline z przedziałem ufności"
+      - "zgodność sędziego z oceną ludzką na próbce kontrolnej"
+    common_errors:
+      - "Bias pozycji (sędzia faworyzuje pierwszą odpowiedź): wymagana losowa kolejność par."
+      - "Sędzia ocenia długość/ścieżkę stylową zamiast merytoryki: rubryka musi być konkretna."
+    source: "Zheng et al. (Judging LLM-as-a-Judge, 2023)"
+    status: "tylko opis"
+
+  - id: long_lora
+    name: "LongLoRA: rozszerzanie kontekstu modelu"
+    family: adaptation
+    when_to_use: "Gdy Twoje dokumenty przekraczają okno kontekstowe modelu bazowego (np. 4k do 32k+) i potrzebujesz dłuższego kontekstu zamiast cięcia/fragmentowania."
+    when_not_to_use: "Gdy dane mieszczą się w oknie bazowym albo można użyć RAG zamiast rozszerzać kontekst."
+    data_format: "Długie dokumenty (pojedyncze przykłady wielotysięczne w tokenach) + pary/pytania do długich fragmentów."
+    data_volume_hint: "Kilka tysięcy długich dokumentów; skala zależna od docelowego kontekstu."
+    hardware: "GPU 16-24 GB VRAM dla modeli 7B z shifted attention; więcej dla pełnych 128k."
+    tool: "LongLoRA (open source), peft, transformers"
+    config_template: null
+    metrics:
+      - "perplexity i metryki QA na długich dokumentach przed/po"
+      - "skuteczność wyszukiwania informacji z głębi dokumentu (needle-in-haystack)"
+    common_errors:
+      - "Trening na krótkich przykładach nie rozszerza realnie kontekstu (dane muszą mieć docelową długość)."
+      - "Utrata zdolności na krótkich zadaniach po rozszerzeniu (wymagana ewaluacja obu)."
+    source: "Chen et al. (LongLoRA, 2023)"
+    status: "tylko opis"
+
+  - id: vera
+    name: "VeRA: skrajnie małe adaptery"
+    family: adaptation
+    when_to_use: "Gdy LoRA jest za duży (limit pamięci na adapter albo przechowywanie wielu zadań) i możesz poświęcić trochę jakości za ok. 10x mniej parametrów."
+    when_not_to_use: "Gdy VRAM wystarcza na zwykłe LoRA (prostsze, lepiej poznane zachowanie) albo zależy Ci na maksymalnej jakości."
+    data_format: "Identyczny z LoRA (format zadania nie zmienia się)."
+    data_volume_hint: "Kilkaset do dziesiątek tysięcy przykładów; zysk rośnie przy wielu zadaniach na jednym modelu."
+    hardware: "GPU 4-12 GB VRAM (mniejsze adaptery niż LoRA); CPU dla małych modeli."
+    tool: "vera (open source), peft (wariant do zaimplementowania), transformers"
+    config_template: null
+    metrics:
+      - "metryka zadaniowa vs LoRA przy tym samym budżecie"
+      - "liczba trenowanych parametrów"
+    common_errors:
+      - "Za niski ranking skalarny niszczący pojemność (zbyt duże kompresje tracą zadanie)."
+      - "Inicjalizacja współdzielonych macierzy z losowego rozkładu bez skalowania warstw."
+    source: "Kopiczko et al. (VeRA, 2023)"
+    status: "tylko opis"
+
+  - id: lora_variants
+    name: "Warianty LoRA: rsLoRA, LoRA+, PiSSA"
+    family: adaptation
+    when_to_use: "Gdy standardowe LoRA nie zbiega dobrze: rsLoRA (skalowanie alfa pierwiastkiem rangi przy dużych rangach), LoRA+ (osobny wyższy LR dla macierzy B), PiSSA (inicjalizacja SVD głównych składowych)."
+    when_not_to_use: "Gdy standardowe LoRA działa: warianty dodają złożoność konfiguracji bez gwarantowanego zysku."
+    data_format: "Identyczny z LoRA."
+    data_volume_hint: "Zakres jak LoRA; zyski najczęściej przy większych rangach/dłuższych treningach."
+    hardware: "Jak LoRA/QLoRA (GPU 8-16 GB dla 7B)."
+    tool: "peft (PiSSA, rsLoRA), lora-plus (open source)"
+    config_template: null
+    metrics:
+      - "metryka zadaniowa vs LoRA baseline przy tym samym budżecie kroków"
+      - "stabilność loss na starcie (PiSSA)"
+    common_errors:
+      - "Mieszanie wariantów bez ablacji (nie wiesz, który składnik pomógł)."
+      - "rsLoRA z małą rangą: efekt niezauważalny, dodatkowa złożoność bez zysku."
+    source: "Dokumentacja peft oraz papery rsLoRA (Hayou et al., 2024), LoRA+ (Hayou et al., 2024), PiSSA (Meng et al., 2024)"
+    status: "tylko opis"
+
+  - id: neftune
+    name: "NEFTune: szum na embeddingach w SFT"
+    family: alignment
+    when_to_use: "Gdy SFT na instrukcjach daje niski loss, ale odpowiedzi są słabe na benchmarkach podążania za instrukcjami; NEFTune dodaje szum do embeddingów podczas treningu."
+    when_not_to_use: "Gdy odpowiedzi są już dobre albo dataset jest mały (efekt zależy od danych; nie każdy dataset zyskuje)."
+    data_format: "Standardowy format SFT (instrukcja + odpowiedź)."
+    data_volume_hint: "Kilka tysięcy+ przykładów; na bardzo małych zbiorach efekt słaby."
+    hardware: "Jak SFT (GPU 8-24 GB zależnie od metody)."
+    tool: "trl (NEFTuneNoise), transformers Trainer"
+    config_template: null
+    metrics:
+      - "benchmarki podążania za instrukcjami przed/po (z NEFTune i bez)"
+      - "metryka zadaniowa (szum może pomóc lub zaszkodzić zależnie od domeny)"
+    common_errors:
+      - "Traktowanie NEFTune jako zawsze-poprawki: na części zbiorów pogarsza wynik; wymagany A/B test."
+      - "Zbyt duży alpha szumu destabilizujący trening."
+    source: "Jain et al. (NEFTune, 2023)"
+    status: "tylko opis"
+
+  - id: qat
+    name: "QAT: kwantyzacja świadoma treningu"
+    family: efficiency
+    when_to_use: "Gdy chcesz wdrożyć model w 8/4-bitach i PTQ (kwantyzacja po treningu) traci za dużo jakości: model uczy się z symulowaną kwantyzacją w treningu."
+    when_not_to_use: "Gdy wdrażasz w bf16 (bez potrzeby) albo straty PTQ są akceptowalne (QAT jest droższy i wolniejszy)."
+    data_format: "Standardowy format zadania (kwantyzacja dotyczy wag, nie danych)."
+    data_volume_hint: "Kilka tysięcy+ przykładów; wymaga pełnego albo kontynuowanego treningu."
+    hardware: "GPU z faux-quantization (symulacja); docelowe wdrożenie CPU/edge lub małe GPU."
+    tool: "PyTorch (quantization aware), llm-compressor (vLLM), tensorflow"
+    config_template: null
+    metrics:
+      - "metryka zadaniowa w wersji skwantyzowanej vs pełnej (spadek degradacji)"
+      - "rozmiar modelu i tok/s na docelowym runtime"
+    common_errors:
+      - "QAT na samym końcu bez kalibracji zbioru reprezentatywnego (rozkłady aktywacji się rozjeżdżają)."
+      - "Nietestowanie finalnego artefaktu (symulacja != realny runtime kwantyzowany)."
+    source: "Jacob et al. (Quantization and Training, 2018); dokumentacja PyTorch QAT"
+    status: "tylko opis"
+
+  - id: rlvr
+    name: "RLVR: nagrody weryfikowalne (matematyka, testy)"
+    family: reasoning
+    when_to_use: "Gdy zadanie ma automatycznie weryfikowalne poprawne odpowiedzi (kod przechodzący testy, wynik matematyczny, format JSON do porównania): nagroda z weryfikatora zamiast modelu nagrody."
+    when_not_to_use: "Gdy poprawność jest subiektywna (styl, pomocność) i nie da się jej zapisać deterministycznym testem."
+    data_format: "Zadania + weryfikator (testy jednostkowe, obliczenia, porównanie dokładne)."
+    data_volume_hint: "Kilka tysięcy+ par zadanie-weryfikator; jakość weryfikatora > liczba przykładów."
+    hardware: "GPU do generowania odpowiedzi w pętli RL (kosztowniejsze niż SFT); 24 GB+ dla 7B GRPO."
+    tool: "trl (GRPOTrainer), verl, open source verifier frameworks"
+    config_template: null
+    metrics:
+      - "odsetek odpowiedzi przechodzących weryfikator (pass rate)"
+      - "długość/degeneracja odpowiedzi (guard przeciw hakowaniu nagrody)"
+    common_errors:
+      - "Niedoskonały weryfikator (nagroda za hack: pętla, format bez treści) trenuje złe zachowanie."
+      - "Kolaps długości/pustych odpowiedzi przy zbyt ostrym LR w RL."
+    source: "Dokumentacja TRL GRPO + publiczne opisy treningów rozumowania z weryfikowalnymi nagrodami"
+    status: "tylko opis"
+
+  - id: llm_teacher_relabeling
+    name: "Etykietowanie datasetu przez duży model (teacher)"
+    family: learning_schemes
+    when_to_use: "Gdy masz surowe dokumenty/wybory bez etykiet i chcesz zbudować dataset SFT/ekstrakcji: duży model generuje etykiety wg ścisłego schematu JSON, a Ty kontrolujesz jakość deterministycznym walidatorem."
+    when_not_to_use: "Gdy etykiety są dostępne tanio od ludzi; albo gdy nie możesz zweryfikować poprawności wygenerowanych etykiet (walidator jest obowiązkowy)."
+    data_format: "Dokument wejściowy + schemat etykiety JSON (pola: wartości dosłowne z dokumentu vs pola odpisywane ze źródła)."
+    data_volume_hint: "Kilka tysięcy rekordów; koszt rośnie z długością dokumentów (tokeny na rekord)."
+    hardware: "API mocnego modelu albo lokalny duży model; walidator deterministyczny na CPU."
+    tool: "Dowolny LLM API/lokalny + własny walidator; distilabel (Argilla)"
+    config_template: null
+    metrics:
+      - "odsetek etykiet przechodzących walidator (parsowalność + zgodność pól dosłownych)"
+      - "zgodność z oceną ludzką na próbce kontrolnej (próg wyjściowy)"
+    common_errors:
+      - "Brak walidatora: niedoparsowane/niedozupełnione JSON-y trafiają do treningu i psują model."
+      - "Hallucynacje pól nieobecnych w dokumencie (wymuszaj wartości dosłowne substring z dokumentu)."
+      - "Prompt nauczyciela bez retry dla wyjść nieparsowalnych (utrata rekordów)."
+    source: "Praktyka inżynierska budowy datasetów + dokumentacja distilabel (Argilla)"
+    status: "tylko opis"
+
+  - id: training_stability
+    name: "Stabilność treningu: clipping, NaN guard, warmup"
+    family: scaling
+    when_to_use: "Przy każdym dłuższym biegu: gradient clipping, detekcja NaN/zera z twardym stopem, warmup LR, monitorowanie skoków loss; bf16 na Ampere+ zamiast fp16."
+    when_not_to_use: "Nie dotyczy (zawsze stosuj); jedynie krótkie smoke testy mogą działać bez pełnego monitoringu."
+    data_format: "Nie dotyczy (technika treningowa, niezależna od formatu danych)."
+    data_volume_hint: "Nie dotyczy."
+    hardware: "Dowolne; NaN guard działa na CPU i GPU."
+    tool: "PyTorch AMP, transformers Trainer, własny callback sprawdzający gradienty"
+    config_template: null
+    metrics:
+      - "maksymalna norma gradientu w czasie (dane do diagnostyki skoków)"
+      - "liczba kroków z NaN/zerem (powinna być 0 po stabilizacji)"
+    common_errors:
+      - "fp16 bez grad scaler na starszych kartach: utrata gradientów (underflow) jako NaN."
+      - "Brak twardrego stopu przy NaN: trening kontynuuje na zepsutym stanie i psuje checkpoint."
+    source: "Dokumentacja PyTorch AMP i transformers Trainer"
+    status: "tylko opis"
+
+  - id: optimizers_schedulers
+    name: "Optymalizatory i schedulery LR"
+    family: scaling
+    when_to_use: "Dobór AdamW (standard), LION (mniej pamięci stanu), Adafactor (duże modele) plus scheduler (cosine/linear z warmup); LR ma większy wpływ na wynik niż wybór optymalizatora."
+    when_not_to_use: "Nie dotyczy (zawsze świadomie dobieraj); unikaj mieszania wielu eksperymentów LR i optymalizatora jednocześnie."
+    data_format: "Nie dotyczy."
+    data_volume_hint: "Nie dotyczy."
+    hardware: "Dowolne; Adafactor/LION obniżają zużycie pamięci na stan optymalizatora."
+    tool: "PyTorch, transformers, bitsandbytes (paged optimizers)"
+    config_template: null
+    metrics:
+      - "loss na starcie (pierwsze 100 kroków) jako wskaźnik dobrego LR"
+      - "porównanie finalnej metryki między LR (ten sam seed)"
+    common_errors:
+      - "LR dobrany z cudzego repo bez uwzględnienia batch size (skalowanie LR z gradient accumulation)."
+      - "Scheduler bez warmup na dużym modelu: skok loss na starcie i niestabilność."
+    source: "Dokumentacja Transformers + Loshchilov & Hutter (AdamW, 2019)"
+    status: "tylko opis"

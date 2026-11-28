@@ -1,0 +1,18 @@
+{
+  "goal": "fine-tuning instrukcyjny na Apple Silicon dla małego modelu",
+  "success_metric": "poprawność odpowiedzi vs baseline",
+  "data_type": "llm",
+  "sample_count": 1500,
+  "has_labels": true,
+  "label_type": "instruction_response",
+  "hardware_vram_gb": 18,
+  "gpu_count": 1,
+  "time_hours": 5,
+  "budget_usd": 0,
+  "privacy_level": "public",
+  "license_constraint": "apache2",
+  "tried_prompting_or_rag": true,
+  "dataset_gate_status": "gotowy",
+  "target_model_params_b": 3,
+  "accelerator": "mps"
+}

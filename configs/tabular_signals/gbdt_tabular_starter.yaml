@@ -1,0 +1,48 @@
+# UWAGA: szablon nieprzetestowany lokalnie (pierwsze wydanie ma przetestowaną ścieżkę tylko dla LLM).
+# Dla danych tabelarycznych i zagregowanych cech z sygnałów zacznij od gradient boostingu (LightGBM/CatBoost/XGBoost)
+# przed przejściem do sieci neuronowych. Zawsze rozważ podział czasowy (time split) lub grupowy.
+
+verification_status: "szablon nieprzetestowany"
+framework: "lightgbm / catboost / xgboost"
+method: "tabular_gbdt"
+hardware_target: "CPU wielordzeniowy (opcjonalnie GPU dla bardzo dużych tabel)"
+
+task:
+  problem_type: "binary_classification"  # binary_classification | multiclass | regression
+  target_column: "target"
+  id_or_group_column: "entity_id"
+  timestamp_column: "event_time"
+
+data:
+  train_path: "data/tabular/train.csv"
+  val_path: "data/tabular/val.csv"
+  test_path: "data/tabular/test.csv"
+  split_strategy: "time_or_group"
+  leakage_check_required: true
+
+model:
+  library: "lightgbm"
+  params:
+    objective: "binary"
+    n_estimators: 1000
+    learning_rate: 0.03
+    num_leaves: 31
+    subsample: 0.8
+    colsample_bytree: 0.8
+    random_state: 42
+
+training:
+  output_dir: "runs/gbdt_tabular_starter"
+  early_stopping_rounds: 50
+  baseline_model: "dummy_or_logistic_regression"
+
+metrics:
+  primary: "pr_auc"
+  secondary:
+    - "roc_auc"
+    - "brier_score"
+    - "f1_at_threshold"
+
+privacy_and_telemetry:
+  telemetry_enabled: false
+  push_to_hub: false

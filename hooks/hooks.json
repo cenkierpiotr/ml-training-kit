@@ -1,0 +1,16 @@
+{
+  "description": "Dodatkowy hook prywatności blokujący próby odczytu katalogu private_data/. Nie stanowi gwarancji prawnej ani pełnego zabezpieczenia bezpieczeństwa danych.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read|Grep|Glob|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/privacy-guard.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

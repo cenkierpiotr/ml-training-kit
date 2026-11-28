@@ -1,0 +1,17 @@
+{
+  "goal": "przypisywanie zgłoszeń klientów do kategorii (reklamacja, pytanie, faktura)",
+  "success_metric": "F1 makro na zbiorze testowym >= 0.85",
+  "data_type": "text",
+  "sample_count": 3000,
+  "has_labels": true,
+  "label_type": "classification",
+  "hardware_vram_gb": 0,
+  "gpu_count": 0,
+  "time_hours": 3,
+  "budget_usd": 0,
+  "privacy_level": "public",
+  "license_constraint": "apache2",
+  "tried_prompting_or_rag": true,
+  "dataset_gate_status": "gotowy",
+  "accelerator": "cpu"
+}

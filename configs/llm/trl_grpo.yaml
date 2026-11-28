@@ -1,0 +1,51 @@
+# UWAGA: szablon nieprzetestowany lokalnie na realnym GPU.
+# GRPO (Group Relative Policy Optimization) wymaga deterministycznej lub programowej funkcji nagrody
+# (np. weryfikacja formatu JSON, testy jednostkowe, sprawdzenie wyniku matematycznego).
+
+verification_status: "szablon nieprzetestowany"
+framework: "trl (GRPOTrainer + PEFT)"
+method: "grpo"
+hardware_target: "GPU >= 24 GB VRAM (CUDA lub ROCm)"
+
+model:
+  base_model_or_sft_checkpoint: "runs/sft_merged_model"
+  load_in_4bit: true
+  bf16: true
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.0
+  target_modules: "all-linear"
+
+dataset:
+  format: "prompts_with_verifier"
+  required_columns:
+    - "prompt"
+    - "expected_answer"
+  train_path: "data/grpo_train.jsonl"
+  val_path: "data/grpo_val.jsonl"
+
+grpo:
+  num_generations: 4
+  max_prompt_length: 512
+  max_completion_length: 512
+  beta: 0.04
+  reward_functions:
+    - "format_verifier"
+    - "exact_or_programmatic_check"
+
+training:
+  output_dir: "runs/trl_grpo"
+  seed: 42
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 8
+  learning_rate: 0.000005
+  num_train_epochs: 1
+  gradient_checkpointing: true
+  save_steps: 50
+  save_total_limit: 3
+
+privacy_and_telemetry:
+  report_to: "none"
+  push_to_hub: false

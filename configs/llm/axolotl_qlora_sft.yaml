@@ -1,0 +1,54 @@
+# UWAGA: szablon nieprzetestowany lokalnie na realnym GPU.
+# Przed pełnym treningiem wykonaj smoke test (kilka kroków), baseline i test przerwij-i-wznów.
+# Wymagania docelowe: GPU NVIDIA CUDA (Ampere+ dla bf16 i Flash Attention) lub AMD ROCm, >= 16-24 GB VRAM.
+
+verification_status: "szablon nieprzetestowany"
+framework: "axolotl"
+method: "qlora_sft"
+hardware_target: "NVIDIA GPU 16-24 GB VRAM (CUDA) lub AMD ROCm"
+
+base_model: "Qwen/Qwen2.5-7B-Instruct"
+model_type: "AutoModelForCausalLM"
+tokenizer_type: "AutoTokenizer"
+
+load_in_4bit: true
+adapter: "qlora"
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.05
+lora_target_linear: true
+
+sequence_len: 2048
+sample_packing: true
+pad_to_sequence_len: true
+
+datasets:
+  - path: "data/train.jsonl"
+    type: "alpaca"
+val_set_size: 0.05
+output_dir: "runs/axolotl_qlora_sft"
+
+micro_batch_size: 2
+gradient_accumulation_steps: 8
+num_epochs: 2
+optimizer: "paged_adamw_8bit"
+lr_scheduler: "cosine"
+learning_rate: 0.0002
+warmup_ratio: 0.05
+max_grad_norm: 1.0
+
+bf16: "auto"
+fp16: false
+gradient_checkpointing: true
+flash_attention: true
+
+logging_steps: 10
+eval_steps: 50
+save_steps: 50
+save_total_limit: 3
+resume_from_checkpoint: null
+
+# Domyślnie bez telemetrii i bez automatycznej wysyłki do chmury.
+wandb_project: ""
+hub_model_id: ""
+push_to_hub: false

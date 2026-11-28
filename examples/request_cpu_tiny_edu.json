@@ -1,0 +1,17 @@
+{
+  "goal": "nauka pełnego cyklu treningu LoRA na CPU przed przejściem na GPU",
+  "success_metric": "parzystość przerwij-i-wznów oraz eksport z inferencją",
+  "data_type": "llm",
+  "sample_count": 200,
+  "has_labels": true,
+  "label_type": "instruction_response",
+  "hardware_vram_gb": 0,
+  "gpu_count": 0,
+  "time_hours": 1,
+  "budget_usd": 0,
+  "privacy_level": "public",
+  "license_constraint": "apache2",
+  "tried_prompting_or_rag": true,
+  "dataset_gate_status": "gotowy",
+  "accelerator": "cpu"
+}

@@ -1,0 +1,885 @@
+version: 1
+description: >
+  Deklaratywna tabela reguł decyzyjnych doboru metody treningu.
+  Reguły typu 'terminal' są sprawdzane w kolejności rosnącego 'priority'
+  (pierwsza pasująca wyznacza decyzję). Reguły typu 'augment' dopisują
+  obowiązkowe ostrzeżenia regulacyjne, prywatności i licencyjne.
+
+required_inputs:
+  - goal
+  - success_metric
+  - data_type
+  - sample_count
+  - has_labels
+  - hardware_vram_gb
+  - time_hours
+  - budget_usd
+  - privacy_level
+  - license_constraint
+
+rules:
+  - id: R01_DATASET_GATE_BLOCKED
+    priority: 10
+    mode: terminal
+    description: Bramka jakości datasetu blokuje trening do czasu usunięcia błędów krytycznych.
+    when:
+      all:
+        - field: dataset_gate_status
+          op: eq
+          value: "nie trenować"
+    then:
+      decision: fix_data_first
+      recommended_method: null
+      cheaper_alternative: "Najpierw napraw błędy krytyczne w danych i uruchom ponownie bramkę jakości; równolegle możesz przetestować prompting na czystej próbce."
+      reasons:
+        - "Bramka jakości datasetu zwróciła wynik 'nie trenować' (np. wyciek między podziałami, błędy schematu lub nieautoryzowane PII)."
+      rejected_options:
+        - "Jakikolwiek trening modelu przed naprawą błędów krytycznych w zbiorze danych."
+      risks:
+        - "Trening na wadliwym zbiorze zafałszuje metryki walidacyjne lub utrwali błędne wzorce i dane wrażliwe w wagach modelu."
+
+  - id: R02A_PAID_GPU_CONSENT_REQUIRED
+    priority: 20
+    mode: terminal
+    description: Blokuje użycie płatnego GPU w chmurze bez jawnej zgody użytkownika.
+    when:
+      all:
+        - field: budget_consent
+          op: is_false
+        - any:
+            - field: needs_cloud_gpu
+              op: is_true
+            - all:
+                - field: budget_usd
+                  op: gt
+                  value: 0
+                - field: data_type
+                  op: in
+                  value: ["llm", "text", "vision", "vision_medical", "images", "audio"]
+                - field: hardware_vram_gb
+                  op: lt
+                  value: 8
+            - all:
+                - field: budget_usd
+                  op: gt
+                  value: 0
+                - field: target_model_params_b
+                  op: gte
+                  value: 13
+                - field: hardware_vram_gb
+                  op: lt
+                  value: 16
+            - all:
+                - field: budget_usd
+                  op: gt
+                  value: 0
+                - field: requested_method
+                  op: eq
+                  value: "full_finetuning"
+                - field: hardware_vram_gb
+                  op: lt
+                  value: 40
+    then:
+      decision: insufficient_resources
+      recommended_method: null
+      paid_gpu_consent_required: true
+      missing_inputs_add:
+        - budget_consent
+      cheaper_alternative: "Użyj lokalnego sprzętu na mniejszym modelu lub przetestuj prompting/RAG przed wypożyczeniem płatnego GPU."
+      reasons:
+        - "Zadanie wymaga płatnego GPU w chmurze, ale brak jawnej zgody użytkownika (budget_consent=True)."
+      rejected_options:
+        - "Automatyczne uruchomienie płatnej instancji GPU bez wyraźnej zgody i limitu kosztu."
+      risks:
+        - "Ryzyko nieautoryzowanych opłat za wynajem GPU w chmurze."
+
+  - id: R02B_PAID_GPU_NO_BUDGET_CAP
+    priority: 21
+    mode: terminal
+    description: Blokuje płatne GPU w chmurze, jeśli nie ustawiono twardego limitu budżetu.
+    when:
+      all:
+        - field: needs_cloud_gpu
+          op: is_true
+        - field: budget_usd
+          op: lte
+          value: 0
+    then:
+      decision: insufficient_resources
+      recommended_method: null
+      paid_gpu_consent_required: true
+      missing_inputs_add:
+        - budget_usd
+      cheaper_alternative: "Określ twardy limit kosztu (budget_usd > 0) przed wypożyczeniem GPU albo zostań przy sprzęcie lokalnym."
+      reasons:
+        - "Zażądano płatnego GPU w chmurze bez ustawionego twardego limitu kosztu (budget_usd > 0)."
+      rejected_options:
+        - "Uruchamianie płatnego treningu w chmurze bez limitu budżetu."
+      risks:
+        - "Brak twardego limitu kosztu grozi przekroczeniem budżetu przy długim lub zawieszonym treningu."
+
+  - id: R03A_LLM_SMALL_DATA_TRY_PROMPTING
+    priority: 30
+    mode: terminal
+    description: Dla zadań LLM z małą liczbą przykładów najpierw sprawdź prompting i RAG zamiast trenować.
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["llm", "text"]
+        - field: sample_count
+          op: lt
+          value: 100
+        - field: tried_prompting_or_rag
+          op: is_false
+    then:
+      decision: dont_train
+      recommended_method: prompting
+      supporting_methods:
+        - rag
+      cheaper_alternative: "Few-shot prompting lub RAG na gotowym modelu bazowym bez kosztów treningu i utrzymania własnych wag."
+      reasons:
+        - "Zbiór ma mniej niż 100 przykładów, a alternatywy bez treningu (prompting i RAG) nie zostały jeszcze przetestowane."
+        - "Na tak małym zbiorze prompting lub RAG są szybsze, tańsze i mniej podatne na przeuczenie."
+      rejected_options:
+        - "SFT / LoRA / QLoRA przed zebraniem większej liczby przykładów i pomiarem baseline z promptingu."
+        - "Pełny fine-tuning (bardzo wysokie ryzyko overfittingu)."
+      risks:
+        - "Trening LLM na mniej niż 100 przykładach łatwo prowadzi do przeuczenia i pogorszenia ogólnych zdolności."
+        - "Zbędny koszt konfiguracji, treningu i hostingu własnego modelu."
+
+  - id: R03B_LLM_KNOWLEDGE_TASK_TRY_RAG
+    priority: 32
+    mode: terminal
+    description: Dla zadań dostępu do zmiennej bazy wiedzy najpierw sprawdź RAG przed fine-tuningiem.
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["llm", "text"]
+        - field: tried_prompting_or_rag
+          op: is_false
+        - field: goal
+          op: contains_any
+          value: ["rag", "baza wiedzy", "dokument", "faq", "wyszukiw", "aktualne informacje"]
+    then:
+      decision: dont_train
+      recommended_method: rag
+      supporting_methods:
+        - prompting
+      cheaper_alternative: "Prompting z wstrzykniętym kontekstem dokumentów lub lekki RAG na gotowym modelu embeddingów."
+      reasons:
+        - "Zadanie wymaga korzystania z zewnętrznej lub zmiennej wiedzy, a RAG nie został jeszcze sprawdzony jako baseline."
+      rejected_options:
+        - "Zapisywanie zmiennej wiedzy faktograficznej w wagach modelu przez fine-tuning."
+      risks:
+        - "Fine-tuning nie gwarantuje aktualności wiedzy i zwiększa ryzyko halucynacji faktów."
+
+  - id: R04A_FULL_FT_LARGE_MODEL_NO_VRAM
+    priority: 40
+    mode: terminal
+    description: Pełny fine-tuning dużego modelu bez odpowiedniego VRAM i budżetu chmurowego.
+    when:
+      all:
+        - field: requested_method
+          op: eq
+          value: "full_finetuning"
+        - field: target_model_params_b
+          op: gte
+          value: 7
+        - field: hardware_vram_gb
+          op: lt
+          value: 40
+        - any:
+            - field: budget_usd
+              op: lte
+              value: 0
+            - field: budget_consent
+              op: is_false
+    then:
+      decision: insufficient_resources
+      recommended_method: qlora
+      cheaper_alternative: "Kompromis: zmniejsz model do 3B-8B i użyj QLoRA 4-bit (Unsloth lub Axolotl) albo wynajmij GPU w chmurze po wyrażeniu zgody i ustaleniu limitu kosztu."
+      reasons:
+        - "Pełny fine-tuning modelu >= 7B (np. 70B) wymaga wielokrotnie więcej VRAM niż dostępna karta, a budżet chmurowy wynosi 0 USD lub brak zgody."
+      rejected_options:
+        - "Pełny fine-tuning dużego modelu na karcie z małym VRAM (pewny błąd Out-Of-Memory)."
+        - "Trening bez kwantyzacji i bez gradient checkpointing na pojedynczej małej karcie."
+      risks:
+        - "Natychmiastowy błąd OOM podczas ładowania wag lub stanów optymalizatora."
+        - "Kompromis na mniejszy model lub QLoRA może obniżyć maksymalną jakość względem pełnego modelu."
+
+  - id: R04B_MODEL_TOO_LARGE_FOR_LOCAL_VRAM
+    priority: 42
+    mode: terminal
+    description: Rozmiar docelowego modelu przekracza możliwości lokalnego VRAM przy zerowym budżecie.
+    when:
+      all:
+        - field: budget_usd
+          op: lte
+          value: 0
+        - any:
+            - all:
+                - field: target_model_params_b
+                  op: gte
+                  value: 30
+                - field: hardware_vram_gb
+                  op: lt
+                  value: 24
+            - all:
+                - field: target_model_params_b
+                  op: gte
+                  value: 13
+                - field: hardware_vram_gb
+                  op: lt
+                  value: 12
+            - all:
+                - field: target_model_params_b
+                  op: gte
+                  value: 7
+                - field: hardware_vram_gb
+                  op: lt
+                  value: 6
+    then:
+      decision: insufficient_resources
+      recommended_method: qlora
+      cheaper_alternative: "Kompromis: wybierz mniejszy model bazowy (1.5B-4B) z QLoRA 4-bit albo użyj promptingu/RAG na gotowym modelu."
+      reasons:
+        - "Wybrany rozmiar modelu nie mieści się w dostępnej pamięci VRAM przy budżecie 0 USD."
+      rejected_options:
+        - "Ładowanie modelu przekraczającego pamięć VRAM lokalnego GPU."
+      risks:
+        - "Błąd OOM już na etapie inicjalizacji modelu."
+
+  - id: R04C_INSUFFICIENT_TIME_BUDGET
+    priority: 45
+    mode: terminal
+    description: Za krótkie okno czasowe na rzetelny cykl baseline + smoke test + trening + ewaluacja.
+    when:
+      all:
+        - field: time_hours
+          op: lt
+          value: 0.5
+        - field: data_type
+          op: in
+          value: ["llm", "text", "vision", "vision_medical", "images", "audio"]
+        - field: sample_count
+          op: gte
+          value: 500
+    then:
+      decision: insufficient_resources
+      recommended_method: prompting
+      cheaper_alternative: "Kompromis: zwiększ okno czasowe do minimum 1-2 godzin, użyj profilu 'szybki test' na mniejszej próbce albo zastosuj prompting."
+      reasons:
+        - "Dostępny czas (< 0,5 h) nie pozwala na wykonanie baseline, smoke testu, testu wznowienia, treningu i ewaluacji na tym zbiorze."
+      rejected_options:
+        - "Pomijanie baseline, testu wznowienia lub walidacji w celu zmieszczenia się w czasie."
+      risks:
+        - "Trening bez weryfikacji i walidacji może dać model gorszy od modelu bazowego."
+
+  - id: R04D_CPU_ONLY_PRODUCTION_LLM
+    priority: 48
+    mode: terminal
+    description: Brak GPU i budżetu chmurowego dla produkcyjnego treningu LLM.
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["llm", "text"]
+        - field: hardware_vram_gb
+          op: lte
+          value: 0
+        - field: budget_usd
+          op: lte
+          value: 0
+        - any:
+            - field: sample_count
+              op: gte
+              value: 500
+            - field: target_model_params_b
+              op: gte
+              value: 1
+    then:
+      decision: insufficient_resources
+      recommended_method: lora
+      cheaper_alternative: "Kompromis: na CPU uruchom wyłącznie mały przykład edukacyjny LoRA (E2E) oraz przygotowanie danych, albo użyj promptingu/RAG; do pełnego treningu LLM potrzebne jest GPU lokalne lub w chmurze ze zgodą i limitem."
+      reasons:
+        - "Brak akceleratora GPU (0 GB VRAM) przy budżecie 0 USD uniemożliwia praktyczny trening produkcyjnego LLM."
+      rejected_options:
+        - "Trening wielomiliardowego LLM na samym CPU (czas liczony w dniach)."
+      risks:
+        - "Brak wsparcia 4-bit QLoRA na CPU i skrajnie niska przepustowość obliczeń."
+
+  - id: R05A_LLM_PREFERENCE_ORPO_LOW_VRAM
+    priority: 50
+    mode: terminal
+    description: "Pary preferencji LLM na karcie 8-15 GB VRAM: ORPO bez osobnego modelu referencyjnego."
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["llm", "text"]
+        - field: has_labels
+          op: is_true
+        - field: label_type
+          op: in
+          value: ["preference_pairs", "preferences", "chosen_rejected"]
+        - field: hardware_vram_gb
+          op: gte
+          value: 8
+        - field: hardware_vram_gb
+          op: lt
+          value: 16
+    then:
+      decision: train
+      recommended_method: orpo
+      supporting_methods:
+        - qlora
+      cheaper_alternative: "SFT z QLoRA wyłącznie na odpowiedziach 'chosen' albo dopracowanie promptu przykładami preferowanego stylu."
+      reasons:
+        - "Zbiór zawiera pary preferencji (chosen/rejected), a przy 8-15 GB VRAM ORPO oszczędza pamięć, bo łączy SFT z wyrównaniem preferencji bez osobnego modelu referencyjnego."
+      rejected_options:
+        - "RLHF z PPO (wymaga reward modelu, modelu referencyjnego i dużego VRAM)."
+        - "Pełny fine-tuning (przekracza dostępny VRAM)."
+      risks:
+        - "Wrażliwość ORPO na szum i sprzeczności w parach preferencji."
+        - "Karta ORPO ma status 'tylko opis' w pierwszym wydaniu; zacznij od smoke testu i baseline."
+
+  - id: R05C_LLM_PREFERENCE_SMALL_VRAM_SFT_CHOSEN
+    priority: 54
+    mode: terminal
+    description: "Pary preferencji przy < 8 GB VRAM i budżecie 0: SFT na 'chosen' zamiast DPO/ORPO."
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["llm", "text"]
+        - field: has_labels
+          op: is_true
+        - field: label_type
+          op: in
+          value: ["preference_pairs", "preferences", "chosen_rejected"]
+        - field: hardware_vram_gb
+          op: gt
+          value: 0
+        - field: hardware_vram_gb
+          op: lt
+          value: 8
+        - field: budget_usd
+          op: lte
+          value: 0
+    then:
+      decision: train
+      recommended_method: qlora
+      supporting_methods:
+        - sft
+      cheaper_alternative: "Prompting z przykładami preferowanego stylu albo wynajem GPU z limitem kosztu po jawnej zgodzie."
+      reasons:
+        - "Pary preferencji przy < 8 GB VRAM i budżecie 0 USD nie mieszczą się w ORPO/DPO (obciążenie dwóch gałęzi lub modelu referencyjnego); realnym kompromisem jest SFT z QLoRA 4-bit wyłącznie na odpowiedziach 'chosen'."
+      rejected_options:
+        - "DPO/ORPO na karcie < 8 GB bez kwantyzacji (ryzyko OOM)."
+        - "RLHF z PPO (zbędna złożoność i VRAM)."
+      risks:
+        - "SFT na 'chosen' nie karze odpowiedzi 'rejected'; jakość preferencyjna może być niższa niż po DPO."
+        - "Szablon GPU QLoRA jest oznaczony jako 'szablon nieprzetestowany': przed pełnym biegiem uruchom smoke test i baseline."
+
+  - id: R06B_TEXT_CLASSIFICATION_ENCODER_PEFT
+    priority: 58
+    mode: terminal
+    description: "Klasyfikacja tekstu etykietami klas: enkoder (BERT-klasa) + PEFT zamiast generatywnego SFT."
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["llm", "text"]
+        - field: has_labels
+          op: is_true
+        - any:
+            - field: label_type
+              op: in
+              value: ["classification", "class_label", "single_label", "sentiment", "category", "kategorie"]
+            - field: goal
+              op: contains_any
+              value: ["klasyfik", "kategor", "etykiet", "sentiment", "spam", "tagowa"]
+    then:
+      decision: train
+      recommended_method: classifiers
+      supporting_methods:
+        - lora
+        - linear_probe
+      cheaper_alternative: "Zero-shot klasyfikacja gotowym modelem instrukcyjnym (prompting) bez kosztu treningu; gdy etykiety są liczne i trwałe, trening zwykle się zwraca."
+      reasons:
+        - "Zadaniem jest przypisanie tekstu do klas, więc lepszym narzędziem jest enkoder z nagłówkiem klasyfikacyjnym i metrykami F1/AUC niż generatywny LLM z SFT."
+        - "LoRA/linear probe na zamrożonym enkoderze trenuje się szybciej i mniejszym kosztem pamięci niż pełny fine-tuning LLM."
+      rejected_options:
+        - "Generatywny SFT pełnego LLM do klasyfikacji (droższy, wolniejszy, trudniejszy w ewaluacji)."
+        - "Pełny fine-tuning dużego modelu (ryzyko zapomnienia i OOM)."
+      risks:
+        - "Karta klasyfikatorów ma status 'tylko opis' w pierwszym wydaniu: potrzebny własny skrypt treningowy (transformers + PEFT) albo szablon do napisania z agentem."
+        - "Ryzyko niezbalansowanych klas (użyj F1 makro) i wycieku przy losowym podziale na grupach (po autorze/grupie/dokumencie)."
+
+  - id: R06M_MAC_MPS_LORA_SFT
+    priority: 59
+    mode: terminal
+    description: "Apple Silicon (MPS): LoRA + SFT w pełnej precyzji; QLoRA 4-bit nie działa na MPS."
+    when:
+      all:
+        - field: accelerator
+          op: eq
+          value: "mps"
+        - field: data_type
+          op: in
+          value: ["llm", "text"]
+        - field: has_labels
+          op: is_true
+    then:
+      decision: train
+      recommended_method: lora
+      supporting_methods:
+        - sft
+      cheaper_alternative: "Mniejszy model bazowy (1.5B-4B) albo API gotowego modelu (prompting) zanim zainwestujesz w trening lokalny."
+      reasons:
+        - "Na Apple Silicon trening LLM działa przez MPS (torch) lub MLX (Unsloth); kwantyzacja 4-bit bitsandbytes nie jest dostępna na MPS, więc zamiast QLoRA stosuje się LoRA w pełnej precyzji."
+        - "Pamięć jest współdzielona z systemem, więc dostępny VRAM to ułamek RAM (orientacyjnie 0.75x); planer uwzględnia mniejsze realne zapasy."
+      rejected_options:
+        - "QLoRA 4-bit na MPS (brak wsparcia bitsandbytes; pewny błąd)."
+        - "Pełny fine-tuning na MPS przy dużym modelu (wyczerpie pamięć współdzieloną)."
+      risks:
+        - "Ścieżka MPS/MLX jest oznaczona jako nieprzetestowana lokalnie; pierwszym biegiem zrób smoke test i test wznowienia."
+        - "MPS nie wspiera bf16 na starszych czipach; użyj fp32/fp16 i krótszego kontekstu."
+
+  - id: R05B_LLM_PREFERENCE_DPO
+    priority: 52
+    mode: terminal
+    description: "Pary preferencji LLM przy >= 16 GB VRAM lub zatwierdzonym budżecie chmurowym: DPO."
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["llm", "text"]
+        - field: has_labels
+          op: is_true
+        - field: label_type
+          op: in
+          value: ["preference_pairs", "preferences", "chosen_rejected"]
+        - any:
+            - field: hardware_vram_gb
+              op: gte
+              value: 16
+            - all:
+                - field: budget_usd
+                  op: gt
+                  value: 0
+                - field: budget_consent
+                  op: is_true
+    then:
+      decision: train
+      recommended_method: dpo
+      supporting_methods:
+        - qlora
+      cheaper_alternative: "ORPO (bez osobnego modelu referencyjnego) albo prostsze SFT na przykładach 'chosen'."
+      reasons:
+        - "Dostępne są pary preferencji (chosen/rejected) oraz zasoby wystarczające na stabilne strojenie DPO z adapterem LoRA/QLoRA."
+      rejected_options:
+        - "RLHF z PPO (zbędna złożoność bez oddzielnego modelu nagrody)."
+        - "KTO (przeznaczone dla binarnych ocen zamiast par)."
+      risks:
+        - "Ryzyko degradacji jakości lub powtarzalności odpowiedzi przy zbyt wysokim learning rate."
+        - "Szablon DPO na GPU ma status 'szablon nieprzetestowany': wymagany baseline i ewaluacja po treningu."
+
+  - id: R06_LLM_QLORA_SFT
+    priority: 60
+    mode: terminal
+    description: Standardowe nadzorowane strojenie LLM na pojedynczym GPU 8-24 GB VRAM przez QLoRA + SFT.
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["llm", "text"]
+        - field: has_labels
+          op: is_true
+        - field: hardware_vram_gb
+          op: gte
+          value: 8
+        - field: hardware_vram_gb
+          op: lte
+          value: 24
+    then:
+      decision: train
+      recommended_method: qlora
+      supporting_methods:
+        - sft
+      cheaper_alternative: "Mniejszy model bazowy (1.5B-4B) z QLoRA albo dopracowany prompting z przykładami few-shot / RAG."
+      reasons:
+        - "Dla etykietowanych danych instrukcyjnych na GPU 8-24 GB VRAM najlepszym kompromisem jakości i pamięci jest QLoRA 4-bit połączone z SFT (Axolotl domyślnie, Unsloth na słabszej karcie 8-12 GB)."
+      rejected_options:
+        - "Pełny fine-tuning (zbyt wysokie zapotrzebowanie na VRAM i ryzyko zapominania ogólnej wiedzy)."
+        - "Trening od zera (wymaga ogromnego korpusu i klastra GPU)."
+      risks:
+        - "Ryzyko przeuczenia przy małej różnorodności przykładów SFT."
+        - "Szablon GPU QLoRA jest oznaczony jako 'szablon nieprzetestowany': przed pełnym biegiem uruchom smoke test, baseline i test wznowienia."
+
+  - id: R07_LLM_LORA_SFT_HIGH_VRAM
+    priority: 62
+    mode: terminal
+    description: "Nadzorowane strojenie LLM na GPU > 24 GB VRAM lub chmurze za zgodą: LoRA + SFT."
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["llm", "text"]
+        - field: has_labels
+          op: is_true
+        - any:
+            - field: hardware_vram_gb
+              op: gt
+              value: 24
+            - all:
+                - field: budget_usd
+                  op: gt
+                  value: 0
+                - field: budget_consent
+                  op: is_true
+    then:
+      decision: train
+      recommended_method: lora
+      supporting_methods:
+        - sft
+      cheaper_alternative: "QLoRA 4-bit na mniejszym i tańszym GPU 16-24 GB."
+      reasons:
+        - "Dostępna pamięć > 24 GB VRAM (lub zatwierdzony budżet chmurowy) pozwala na szybki i stabilny trening LoRA w bf16 dla SFT."
+      rejected_options:
+        - "Pełny fine-tuning przed sprawdzeniem, czy LoRA osiąga cel metryki."
+        - "Trening od zera (nieuzasadniony kosztowo)."
+      risks:
+        - "Ryzyko overfittingu bez wczesnej walidacji i porównania z baseline."
+
+  - id: R08_LLM_UNLABELED_CONTINUED_PRETRAINING
+    priority: 65
+    mode: terminal
+    description: "Duży nieetykietowany korpus domenowy LLM: continued pretraining."
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["llm", "text"]
+        - field: has_labels
+          op: is_false
+        - field: sample_count
+          op: gte
+          value: 1000
+    then:
+      decision: train
+      recommended_method: continued_pretraining
+      supporting_methods:
+        - qlora
+      cheaper_alternative: "RAG z indeksem dokumentów domenowych bez modyfikacji wag modelu."
+      reasons:
+        - "Dostępny jest nieetykietowany korpus tekstów domenowych (>= 1000 dokumentów), który nadaje się do continued/domain pretrainingu."
+      rejected_options:
+        - "SFT i DPO (wymagają etykiet instrukcyjnych lub par preferencji)."
+      risks:
+        - "Możliwa utrata zdolności podążania za instrukcjami bez kolejnego etapu SFT."
+        - "Karta ma status 'tylko opis'; przed wdrożeniem zweryfikuj, czy RAG nie daje wystarczającej jakości."
+
+  - id: R09_VISION_SEGMENTATION
+    priority: 70
+    mode: terminal
+    description: Segmentacja obrazów (w tym obrazowanie i wolumeny 3D z MONAI).
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["vision", "vision_medical", "images"]
+        - any:
+            - field: label_type
+              op: in
+              value: ["segmentation", "mask", "masks"]
+            - field: goal
+              op: contains_any
+              value: ["segmentacj", "mask", "monai", "mri", "ct", "rtg"]
+    then:
+      decision: train
+      recommended_method: vision_segmentation
+      supporting_methods:
+        - transfer_learning
+      cheaper_alternative: "Transfer learning z zamrożonym enkoderem na niższej rozdzielczości obrazu jako szybki baseline."
+      reasons:
+        - "Zadanie segmentacji obrazów wymaga dedykowanego potoku PyTorch / MONAI z metrykami Dice oraz IoU."
+      rejected_options:
+        - "Ogólny LLM lub VLM jako jedyny model do segmentacji pikselowej."
+        - "Trening sieci od zera bez pretrenowanego enkodera przy ograniczonym zbiorze."
+      risks:
+        - "Szablon segmentacji (MONAI) ma status 'szablon nieprzetestowany' w pierwszym wydaniu paczki."
+        - "Ryzyko wycieku danych na poziomie jednostki (konieczny podział grupowy po ID grupy/badania)."
+
+  - id: R10_VISION_DETECTION
+    priority: 72
+    mode: terminal
+    description: Detekcja obiektów na obrazach (bounding boxes).
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["vision", "vision_medical", "images"]
+        - field: label_type
+          op: in
+          value: ["detection", "bbox", "bounding_box"]
+    then:
+      decision: train
+      recommended_method: vision_detection
+      supporting_methods:
+        - transfer_learning
+      cheaper_alternative: "Gotowy detektor zero-shot lub klasyfikacja wycinków obrazu jako pierwszy test."
+      reasons:
+        - "Etykiety ramek (bounding box) wymagają wyspecjalizowanego detektora obiektów (mAP)."
+      rejected_options:
+        - "Klasyfikacja całego obrazu (nie podaje współrzędnych obiektów)."
+      risks:
+        - "Metoda ma status 'tylko opis' w pierwszym wydaniu; wymaga przygotowania skryptu treningowego."
+
+  - id: R11_VISION_CLASSIFICATION
+    priority: 74
+    mode: terminal
+    description: Klasyfikacja obrazów z transfer learningiem (PyTorch + timm).
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["vision", "vision_medical", "images"]
+        - field: has_labels
+          op: is_true
+    then:
+      decision: train
+      recommended_method: vision_classification
+      supporting_methods:
+        - transfer_learning
+        - linear_probe
+      cheaper_alternative: "Linear probe na zamrożonym szkielecie timm przed odmrożeniem kolejnych warstw."
+      reasons:
+        - "Dla etykietowanej klasyfikacji obrazów transfer learning w PyTorch + timm daje najlepszy stosunek jakości do czasu."
+      rejected_options:
+        - "Trening sieci konwolucyjnej lub ViT od zera na małym zbiorze."
+      risks:
+        - "Szablon klasyfikacji obrazów (timm) ma status 'szablon nieprzetestowany' w pierwszym wydaniu."
+
+  - id: R12_TABULAR_SUPERVISED_GBDT
+    priority: 80
+    mode: terminal
+    description: "Dane tabelaryczne z etykietami: gradient boosting (GBDT) zamiast ciężkich sieci."
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["tabular", "table", "tables"]
+        - field: has_labels
+          op: is_true
+    then:
+      decision: train
+      recommended_method: tabular_gbdt
+      supporting_methods: []
+      cheaper_alternative: "Prosty model liniowy (regresja logistyczna lub Ridge) na CPU jako szybki i tani baseline przed GBDT."
+      reasons:
+        - "Na danych tabelarycznych z etykietami modele GBDT (LightGBM/XGBoost/CatBoost) są szybsze, tańsze (działają na CPU) i zwykle dokładniejsze niż sieci neuronowe lub LLM."
+      rejected_options:
+        - "Fine-tuning LLM na tabelach liczbowych (wysoki koszt i słaba kalibracja numeryczna)."
+        - "Głębokie sieci neuronowe przed zbudowaniem baseline w GBDT."
+      risks:
+        - "Szablon tabelaryczny ma status 'szablon nieprzetestowany' w pierwszym wydaniu."
+        - "Ryzyko wycieku cech przyszłych (target leakage) przy błędnym podziale danych."
+
+  - id: R13_TIME_SERIES_SIGNALS
+    priority: 82
+    mode: terminal
+    description: Szeregi czasowe i sygnały z podziałem chronologicznym.
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["signals", "time_series", "timeseries"]
+    then:
+      decision: train
+      recommended_method: time_series_signals
+      supporting_methods:
+        - tabular_gbdt
+      cheaper_alternative: "Ekstrakcja cech okien czasowych + GBDT albo klasyczny model statystyczny jako baseline."
+      reasons:
+        - "Szeregi czasowe i sygnały wymagają podziału chronologicznego (bez losowego tasowania) oraz dedykowanych metryk błędu."
+      rejected_options:
+        - "Losowy podział train/val/test (powoduje wyciek przyszłości)."
+      risks:
+        - "Karta sygnałów ma status 'tylko opis' w pierwszym wydaniu (możesz użyć szablonu GBDT po ekstrakcji cech okien)."
+
+  - id: R14_AUDIO_SPEECH
+    priority: 84
+    mode: terminal
+    description: Zadania audio i mowy (ASR, klasyfikacja dźwięku, TTS).
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["audio", "speech"]
+    then:
+      decision: train
+      recommended_method: audio_speech
+      supporting_methods:
+        - transfer_learning
+      cheaper_alternative: "Gotowy pretrenowany model ASR/audio bez fine-tuningu na próbce testowej."
+      reasons:
+        - "Dane dźwiękowe wymagają dedykowanego potoku audio/mowy z metrykami WER/CER lub F1."
+      rejected_options:
+        - "Tekstowy LLM bez warstwy akustycznej."
+      risks:
+        - "Metoda ma status 'tylko opis' w pierwszym wydaniu paczki."
+
+  - id: R15_EMBEDDINGS_METRIC
+    priority: 86
+    mode: terminal
+    description: Uczenie reprezentacji, wyszukiwania i rerankingu.
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["embeddings", "retrieval", "ranking"]
+    then:
+      decision: train
+      recommended_method: embeddings_rerankers
+      supporting_methods:
+        - infonce
+      cheaper_alternative: "Gotowy wielojęzyczny model embeddingów + BM25 (wyszukiwanie hybrydowe) bez treningu."
+      reasons:
+        - "Dla wyszukiwania i rankingu najskuteczniejsze jest dostrojenie enkodera lub rerankera z funkcją kontrastową/rankingową."
+      rejected_options:
+        - "Generatywny fine-tuning pełnego LLM do samego wyszukiwania."
+      risks:
+        - "Metoda ma status 'tylko opis' w pierwszym wydaniu; wymaga sprawdzenia baseline na gotowym modelu embeddingów."
+
+  - id: R16_REINFORCEMENT_LEARNING
+    priority: 88
+    mode: terminal
+    description: Środowiska decyzyjne i sterowanie (RL).
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["rl", "control"]
+    then:
+      decision: train
+      recommended_method: reinforcement_learning
+      supporting_methods:
+        - behavioral_cloning
+      cheaper_alternative: "Behavioral cloning na zebranych demonstracjach eksperta przed pełnym RL."
+      reasons:
+        - "Zadanie interaktywnego podejmowania decyzji w środowisku wymaga algorytmów uczenia ze wzmocnieniem."
+      rejected_options:
+        - "Zwykłe uczenie nadzorowane bez uwzględnienia pętli zwrotnej środowiska."
+      risks:
+        - "Metoda ma status 'tylko opis'; wysoka wrażliwość na projekt funkcji nagrody (reward hacking)."
+
+  - id: R17_CPU_TINY_EDU_LORA
+    priority: 90
+    mode: terminal
+    description: Mały przykład edukacyjny LoRA na samym CPU (< 500 próbek, po sprawdzeniu promptingu).
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["llm", "text"]
+        - field: hardware_vram_gb
+          op: lte
+          value: 0
+        - field: sample_count
+          op: lt
+          value: 500
+        - field: tried_prompting_or_rag
+          op: is_true
+    then:
+      decision: train
+      recommended_method: lora
+      supporting_methods:
+        - sft
+      cheaper_alternative: "Prompting na gotowym modelu lub wynajem GPU z limitem kosztu dla większego modelu."
+      reasons:
+        - "Dla małego, edukacyjnego treningu na CPU dostępna jest przetestowana ścieżka LoRA E2E z checkpointami i testem wznowienia."
+      rejected_options:
+        - "QLoRA 4-bit (wymaga GPU) oraz trening dużych modeli na CPU."
+      risks:
+        - "Ścieżka CPU LoRA służy do nauki procesu i testów wznowienia, a nie do budowy dużego modelu produkcyjnego."
+
+  # Reguły przekrojowe (augment) dopisujące obowiązkowe ostrzeżenia regulacyjne i operacyjne.
+  - id: A01_SENSITIVE_DATA_WARNING
+    priority: 100
+    mode: augment
+    description: Ostrzeżenie o RODO i regulacjach branżowych dla danych wrażliwych (osobowych, regulowanych).
+    when:
+      any:
+        - field: data_type
+          op: eq
+          value: "vision_medical"
+        - field: privacy_level
+          op: in
+          value: ["medical", "clinical"]
+        - field: goal
+          op: contains_any
+          value: ["wrażliw", "osobow", "dane osobowe", "identyfikator", "regulowan", "poufn", "tajemnic"]
+    then:
+      risks_add:
+        - "Uwaga regulacyjna (RODO): dane osobowe i wrażliwe podlegają RODO, a w branżach regulowanych dodatkowym regulacjom. Paczka nie ustala podstawy prawnej i nie wykonuje anonimizacji."
+        - "Zakaz przesyłania surowych danych wrażliwych do Claude, serwerów MCP ani zewnętrznej chmury bez podstawy prawnej i potwierdzonej anonimizacji."
+
+  - id: A02_SENSITIVE_PRIVACY_WARNING
+    priority: 110
+    mode: augment
+    description: Ostrzeżenie dla danych wrażliwych / PII.
+    when:
+      all:
+        - field: privacy_level
+          op: in
+          value: ["sensitive", "pii", "confidential"]
+    then:
+      risks_add:
+        - "Dane wrażliwe/PII: nie umieszczaj fragmentów surowych danych w logach, nazwach eksperymentów ani checkpointach i nie wysyłaj ich do Claude/MCP bez podstawy prawnej. Hook prywatności jest tylko dodatkowym zabezpieczeniem, nie gwarancją."
+
+  - id: A03_DATASET_GATE_WARNINGS
+    priority: 120
+    mode: augment
+    description: Przypomnienie o zastrzeżeniach z bramki jakości datasetu.
+    when:
+      all:
+        - field: dataset_gate_status
+          op: eq
+          value: "z zastrzeżeniami"
+    then:
+      risks_add:
+        - "Bramka jakości datasetu zwróciła status 'z zastrzeżeniami'. Przejrzyj duplikaty, rozkład klas i próbki etykiet przed pełnym treningiem."
+
+  - id: A04_DATASET_GATE_NOT_RUN
+    priority: 130
+    mode: augment
+    description: Przypomnienie o uruchomieniu bramki datasetu przed startem treningu.
+    when:
+      all:
+        - field: decision
+          op: eq
+          value: "train"
+        - field: dataset_gate_status
+          op: is_null
+    then:
+      risks_add:
+        - "Bramka jakości datasetu nie została jeszcze uruchomiona; uruchom ją obowiązkowo przed rozpoczęciem treningu."
+
+  - id: A05_COMMERCIAL_LICENSE_CHECK
+    priority: 140
+    mode: augment
+    description: Przypomnienie o weryfikacji licencji modelu bazowego i zbioru danych.
+    when:
+      all:
+        - field: decision
+          op: eq
+          value: "train"
+        - field: license_constraint
+          op: in
+          value: ["commercial", "apache2", "mit"]
+    then:
+      risks_add:
+        - "Wymaganie licencji komercyjnej: przed startem sprawdź licencję modelu bazowego i zbioru danych (preferuj Apache-2.0 lub MIT; odrzuć wagi wyłącznie badawcze)."

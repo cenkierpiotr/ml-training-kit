@@ -1,0 +1,17 @@
+{
+  "goal": "klasyfikacja zdjęć produktów do kategorii sklepu",
+  "success_metric": "dokładność top-1 >= 0.9 na teście",
+  "data_type": "images",
+  "sample_count": 4000,
+  "has_labels": true,
+  "label_type": "classification",
+  "hardware_vram_gb": 12,
+  "gpu_count": 1,
+  "time_hours": 4,
+  "budget_usd": 0,
+  "privacy_level": "public",
+  "license_constraint": "apache2",
+  "tried_prompting_or_rag": true,
+  "dataset_gate_status": "gotowy",
+  "accelerator": "cuda"
+}

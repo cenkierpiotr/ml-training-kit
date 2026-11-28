@@ -1,0 +1,41 @@
+# Status weryfikacji: przetestowane (uruchamiane lokalnie na CPU w testach oraz przykładzie E2E).
+# Ten profil służy do nauki całego cyklu treningu: baseline, smoke test, przerwij-i-wznów, eksport.
+# Dane i model działają w 100% offline, bez telemetrii i bez wysyłania wyników do sieci.
+
+verification_status: "przetestowane"
+profile_name: "cpu_tiny_lora_e2e"
+framework: "mltk.trainer (PyTorch + Transformers + PEFT)"
+hardware_target: "CPU (dowolny komputer lokalny)"
+
+model:
+  source: "offline_tiny_gpt2"
+  vocab_size: 260
+  n_embd: 32
+  n_layer: 2
+  n_head: 2
+  max_seq_len: 64
+
+adapter:
+  method: "lora"
+  r: 4
+  lora_alpha: 8
+  target_modules:
+    - "c_attn"
+  lora_dropout: 0.0
+
+training:
+  seed: 42
+  max_steps: 8
+  batch_size: 2
+  learning_rate: 0.0005
+  eval_every: 2
+  checkpoint_every: 2
+  keep_last_checkpoints: 3
+  require_baseline_before_step_1: true
+  require_resume_parity_test: true
+  pause_exit_code: 75
+
+privacy_and_telemetry:
+  telemetry_enabled: false
+  hub_push_enabled: false
+  allow_private_data_dir: false

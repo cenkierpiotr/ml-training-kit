@@ -1,0 +1,46 @@
+# UWAGA: szablon nieprzetestowany lokalnie (pierwsze wydanie ma przetestowaną ścieżkę tylko dla LLM).
+# Szablon startowy do klasyfikacji obrazów z biblioteką timm (PyTorch).
+# Pamiętaj o podziale grupowym, jeśli wiele zdjęć pochodzi z tego samego obiektu lub sesji.
+
+verification_status: "szablon nieprzetestowany"
+framework: "pytorch + timm"
+method: "vision_classification_transfer_learning"
+hardware_target: "GPU >= 8 GB VRAM (zalecane) lub wolny test na CPU"
+
+model:
+  backbone: "convnext_tiny.fb_in22k_ft_in1k"
+  pretrained: true
+  num_classes: 5
+  freeze_backbone_epochs: 2
+
+data:
+  train_dir: "data/images/train"
+  val_dir: "data/images/val"
+  test_dir: "data/images/test"
+  image_size: 224
+  augmentations:
+    random_horizontal_flip: true
+    color_jitter: 0.1
+
+training:
+  output_dir: "runs/timm_classification"
+  seed: 42
+  batch_size: 32
+  epochs: 15
+  optimizer: "adamw"
+  learning_rate: 0.0003
+  weight_decay: 0.01
+  scheduler: "cosine"
+  mixed_precision: "amp_bf16"
+  save_total_limit: 3
+
+metrics:
+  primary: "macro_f1"
+  secondary:
+    - "accuracy"
+    - "per_class_recall"
+    - "confusion_matrix"
+
+privacy_and_telemetry:
+  telemetry_enabled: false
+  push_to_hub: false

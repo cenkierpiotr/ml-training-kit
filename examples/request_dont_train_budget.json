@@ -1,0 +1,17 @@
+{
+  "goal": "trening dużego modelu na danych wideo przy użyciu chmury",
+  "success_metric": "metryka zadaniowa vs baseline",
+  "data_type": "vision",
+  "sample_count": 30000,
+  "has_labels": true,
+  "hardware_vram_gb": 4,
+  "gpu_count": 0,
+  "time_hours": 24,
+  "budget_usd": 25,
+  "privacy_level": "public",
+  "license_constraint": "apache2",
+  "tried_prompting_or_rag": true,
+  "dataset_gate_status": "gotowy",
+  "target_model_params_b": 7,
+  "accelerator": "cuda"
+}

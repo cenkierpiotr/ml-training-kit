@@ -1,0 +1,17 @@
+{
+  "name": "ml-training-kit",
+  "description": "Marketplace paczki ml-training-kit: plugin do Claude Code prowadzący krok po kroku przez trening własnych modeli ML i LLM.",
+  "owner": {
+    "name": "ml-training-kit maintainers"
+  },
+  "plugins": [
+    {
+      "name": "ml-training-kit",
+      "source": "./",
+      "description": "Plugin do Claude Code prowadzący krok po kroku przez trening modeli ML i LLM: diagnoza sprzętu, dobór metod, ocena danych, planowanie konfiguracji, bezpieczne checkpointy, ewaluacja i eksport.",
+      "version": "0.1.0",
+      "category": "machine-learning",
+      "strict": true
+    }
+  ]
+}

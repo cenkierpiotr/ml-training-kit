@@ -1,0 +1,18 @@
+{
+  "goal": "dostrojenie stylu i użyteczności odpowiedzi na podstawie porównań wybranych i odrzuconych",
+  "success_metric": "win-rate vs model bazowy >= 0.65",
+  "data_type": "llm",
+  "sample_count": 1500,
+  "has_labels": true,
+  "label_type": "preference_pairs",
+  "hardware_vram_gb": 16,
+  "gpu_count": 1,
+  "time_hours": 5,
+  "budget_usd": 0,
+  "privacy_level": "public",
+  "license_constraint": "apache2",
+  "tried_prompting_or_rag": true,
+  "dataset_gate_status": "gotowy",
+  "target_model_params_b": 3,
+  "accelerator": "cuda"
+}

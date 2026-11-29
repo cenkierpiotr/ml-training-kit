@@ -27,7 +27,9 @@ wandb/
 *.pt
 *.ckpt
 
-# Local scratch & super-powers execution state
+# Local scratch & internal planning (never commit to public repo)
 .superpowers/
-.ai/LOCAL.md
+.ai/
+docs/panel-review.md
+docs/superpowers/
 .DS_Store

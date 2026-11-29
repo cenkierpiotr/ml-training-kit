@@ -37,12 +37,27 @@ vision = [
 tracking = [
     "mlflow==3.18.0",
 ]
+pack-weightfree = [
+    "dspy>=2.6.0",
+]
+pack-tabular = [
+    "lightgbm>=4.0.0",
+    "scikit-learn>=1.5.0",
+]
+pack-eval = [
+    "inspect-ai>=0.3.0",
+]
 dev = [
     "pytest==9.2.0",
 ]
 
 [project.scripts]
 mltk = "mltk.cli:main"
+
+[project.entry-points."mltk.adapters"]
+dspy_gepa = "mltk.adapters.dspy_gepa:DspyGepaAdapter"
+tabular_gbdt = "mltk.adapters.tabular_gbdt:TabularGbdtAdapter"
+trl_llm = "mltk.adapters.trl_llm:TrlLlmAdapter"
 
 [tool.setuptools.packages.find]
 where = ["src"]

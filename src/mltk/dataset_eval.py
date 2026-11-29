@@ -12,6 +12,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from mltk.contracts import DatasetGateArtifact, sha256_paths
+
 GateStatus = Literal["gotowy", "z zastrzeżeniami", "nie trenować"]
 
 _EMAIL_RE = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
@@ -247,6 +249,8 @@ def evaluate_dataset(
     text_field: str = "text",
     label_field: str | None = None,
     near_dup_threshold: float = 0.85,
+    group_field: str | None = None,
+    time_field: str | None = None,
 ) -> DatasetGateReport:
     """Ocenia podziały datasetu i zwraca raport wraz z twardą decyzją bramki."""
     counts: dict[str, int] = {}
@@ -269,6 +273,8 @@ def evaluate_dataset(
     entries: list[dict[str, Any]] = []
     raw_hash_index: dict[str, list[dict[str, Any]]] = defaultdict(list)
     norm_hash_index: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    group_index: dict[str, list[tuple[str, int]]] = defaultdict(list)
+    time_values: dict[str, list[str]] = defaultdict(list)
 
     for split_name, raw_path in splits.items():
         path = Path(raw_path)
@@ -319,6 +325,17 @@ def evaluate_dataset(
                 raw_label = record[label_field]
                 if raw_label is not None and str(raw_label).strip():
                     labels[str(raw_label).strip()] += 1
+
+            # Grupowanie i znacznik czasu (kontrola wyciekow encji i chronologii)
+            if group_field is not None and group_field in record:
+                raw_group = record[group_field]
+                if raw_group is not None and str(raw_group).strip():
+                    group_index[str(raw_group).strip()].append((split_name, line_no))
+
+            if time_field is not None and time_field in record:
+                raw_time = record[time_field]
+                if raw_time is not None and str(raw_time).strip():
+                    time_values[split_name].append(str(raw_time).strip())
 
             # Analiza pola tekstowego
             raw_text = record.get(text_field)
@@ -457,6 +474,54 @@ def evaluate_dataset(
                         }
                     )
 
+    # 2b. Wycieki grupowe po ID encji oraz wycieki czasowe
+    if group_field is not None:
+        for grp_val, occurrences in group_index.items():
+            splits_seen = {sp for sp, _ in occurrences}
+            if len(splits_seen) < 2:
+                continue
+            first_split, first_line = occurrences[0]
+            for sp, ln in occurrences[1:]:
+                if sp != first_split:
+                    split_leaks.append(
+                        {
+                            "split_a": first_split,
+                            "index_a": first_line,
+                            "split_b": sp,
+                            "index_b": ln,
+                            "match_type": "group_leak",
+                            "similarity": 1.0,
+                            "group_key": grp_val,
+                        }
+                    )
+                    break
+
+    if time_field is not None and time_values.get("train"):
+        def _parse_time_vals(vals: list[str]) -> tuple[bool, list[Any]]:
+            try:
+                return True, [float(v) for v in vals]
+            except ValueError:
+                return False, list(vals)
+
+        train_num, train_parsed = _parse_time_vals(time_values["train"])
+        train_max = max(train_parsed)
+        for other_split in ("val", "test"):
+            other_vals = time_values.get(other_split)
+            if not other_vals:
+                continue
+            other_num, other_parsed = _parse_time_vals(other_vals)
+            if train_num != other_num:
+                train_max_cmp: Any = max(time_values["train"])
+                other_min_cmp: Any = min(other_vals)
+            else:
+                train_max_cmp = train_max
+                other_min_cmp = min(other_parsed)
+            if train_max_cmp > other_min_cmp:
+                blockers.append(
+                    f"Wykryto wyciek czasowy (time_leak) w polu '{time_field}': "
+                    f"max(train)={train_max_cmp} > min({other_split})={other_min_cmp}."
+                )
+
     # 3. Reguły blokerów i ostrzeżeń
     if schema_errors:
         blockers.append(
@@ -546,4 +611,29 @@ def evaluate_dataset(
         pii_findings=pii_findings,
         warnings=warnings,
         blockers=blockers,
+    )
+
+
+def build_gate_artifact(
+    report: DatasetGateReport,
+    splits: dict[str, Path | str],
+    modality: str = "text",
+    split_policy: str = "random",
+) -> DatasetGateArtifact:
+    """Konwertuje raport bramki danych do znormalizowanego kontraktu DatasetGateArtifact."""
+    status_map: dict[GateStatus, Literal["PASS", "WARN", "FAIL"]] = {
+        "gotowy": "PASS",
+        "z zastrzeżeniami": "WARN",
+        "nie trenować": "FAIL",
+    }
+    return DatasetGateArtifact(
+        modality=modality,
+        status=status_map[report.gate],
+        sha256_fingerprint=sha256_paths(splits),
+        split_policy=split_policy,
+        counts=dict(report.counts),
+        leakage_count=len(report.split_leaks),
+        pii_count=len(report.pii_findings),
+        blockers=list(report.blockers),
+        warnings=list(report.warnings),
     )

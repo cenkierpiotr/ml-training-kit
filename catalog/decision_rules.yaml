@@ -806,6 +806,154 @@ rules:
       risks:
         - "Ścieżka CPU LoRA służy do nauki procesu i testów wznowienia, a nie do budowy dużego modelu produkcyjnego."
 
+  - id: R03C_WEIGHT_FREE_DSPY_GEPA
+    priority: 28
+    mode: terminal
+    description: Optymalizacja bez treningu wag przez DSPy/GEPA (Krok 0 przed fine-tuningiem).
+    when:
+      any:
+        - field: requested_method
+          op: eq
+          value: "dspy_gepa"
+        - field: label_type
+          op: eq
+          value: "prompt_optimization"
+    then:
+      decision: train
+      recommended_method: dspy_gepa
+      supporting_methods:
+        - prompting
+      cheaper_alternative: "Reczny few-shot prompting bez automatycznej optymalizacji DSPy/GEPA."
+      reasons:
+        - "Optymalizacja programatyczna promptow (DSPy/GEPA) nie wymaga GPU i czesto przebija SFT przy malych lub srednich zbiorach."
+      rejected_options:
+        - "Natychmiastowy fine-tuning wag przed zmierzeniem zysku z optymalizacji promptow."
+      risks:
+        - "Wymaga zamrozonego zbioru walidacyjnego/holdout, aby uniknac przeuczenia promptu."
+
+  - id: R05D_LLM_RLVR_VERIFIER
+    priority: 49
+    mode: terminal
+    description: Trening rozumowania LLM z weryfikowalnymi nagrodami (Dr. GRPO / DAPO).
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["llm", "text"]
+        - field: label_type
+          op: in
+          value: ["verifier", "rlvr", "verifiable_rewards"]
+    then:
+      decision: train
+      recommended_method: dr_grpo
+      supporting_methods:
+        - grpo
+        - rlvr
+      cheaper_alternative: "DSPy/GEPA na gotowym modelu albo SFT z rejection sampling przed wejsciem w RLVR."
+      reasons:
+        - "Zadanie posiada deterministyczny weryfikator, wiec Dr. GRPO / DAPO uczy rozumowania bez oddzielnego modelu nagrody i bez obciazenia dlugosci."
+      rejected_options:
+        - "RLHF z PPO (niepotrzebny model krytyka i nagrody)."
+      risks:
+        - "Niedoskonaly weryfikator prowadzi do hakowania nagrody; obowiazkowy staly holdout i limity dlugosci."
+
+  - id: R12B_TABULAR_SMALL_TABPFN
+    priority: 79
+    mode: terminal
+    description: Male tabele (<= 10000 wierszy) z jawnym wskazaniem na Tabular Foundation Model (TabPFN).
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["tabular", "table", "tables"]
+        - field: has_labels
+          op: is_true
+        - field: sample_count
+          op: lte
+          value: 10000
+        - field: requested_method
+          op: eq
+          value: "tabular_foundation_tabpfn"
+    then:
+      decision: train
+      recommended_method: tabular_foundation_tabpfn
+      supporting_methods:
+        - tabular_gbdt
+      cheaper_alternative: "LightGBM / CatBoost na CPU jako szybki i interpretowalny baseline."
+      reasons:
+        - "Dla tabel <= 10 000 wierszy TabPFN wykorzystuje uczenie w kontekscie i czesto osiaga SOTA bez strojenia hiperparametrow."
+      rejected_options:
+        - "Fine-tuning LLM na danych tabelarycznych."
+      risks:
+        - "Karta ma status 'tylko opis' w katalogu; zweryfikuj limity liczby kolumn i porownaj z GBDT."
+
+  - id: R15B_GRAPH_ML
+    priority: 87
+    mode: terminal
+    description: Uczenie na grafach i sieciach relacyjnych (GNN / PyG).
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["graph", "graphs"]
+    then:
+      decision: train
+      recommended_method: graph_neural_networks
+      supporting_methods:
+        - tabular_gbdt
+      cheaper_alternative: "Ekstrakcja cech topologicznych grafu (stopien, centralnosc) + LightGBM."
+      reasons:
+        - "Dane maja strukture grafowa wezlow i krawedzi, gdzie GNN (PyTorch Geometric) modeluje relacje wielokrokowe."
+      rejected_options:
+        - "Ignorowanie krawedzi i traktowanie wezlow jako niezaleznych wierszy."
+      risks:
+        - "Ryzyko wycieku sasiedztwa miedzy train i test (transductive leakage)."
+
+  - id: R15C_CAUSAL_BAYESIAN_SCIML
+    priority: 87
+    mode: terminal
+    description: Modelowanie przyczynowe, bayesowskie i fizyczne (DoWhy / PyMC / PhysicsNeMo).
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["causal", "bayesian", "sciml", "physics"]
+    then:
+      decision: train
+      recommended_method: causal_ml
+      supporting_methods:
+        - bayesian_probabilistic_ml
+        - physics_informed_pinn
+      cheaper_alternative: "Klasyczny model liniowy z kontrola zmiennych zaklocajacych lub symulacja numeryczna."
+      reasons:
+        - "Zadanie wymaga wnioskowania o interwencji (DoWhy), pelnej niepewnosci (PyMC) lub praw fizyki (PhysicsNeMo), a nie samej korelacji."
+      rejected_options:
+        - "Czarna skrzynka predykcyjna bez identyfikacji przyczynowej lub niepewnosci."
+      risks:
+        - "Bledne zalozenia grafu DAG lub zbyt waskie rozklady a priori."
+
+  - id: R16B_ROBOTICS_VLA
+    priority: 89
+    mode: terminal
+    description: Robotyka i modele Vision-Language-Action (LeRobot / OpenVLA).
+    when:
+      all:
+        - field: data_type
+          op: in
+          value: ["robotics", "vla", "embodied"]
+    then:
+      decision: train
+      recommended_method: vla_robotics
+      supporting_methods:
+        - behavioral_cloning
+      cheaper_alternative: "Behavioral cloning / Diffusion Policy na samych demonstracjach w LeRobot."
+      reasons:
+        - "Sterowanie robotem na podstawie obrazu i polecen wymaga trajektorii stan-akcja w LeRobot lub OpenVLA."
+      rejected_options:
+        - "Sam tekstowy LLM bez polityki akcji i synchronizacji klatek."
+      risks:
+        - "Niezgodnosc czestotliwosci probkowania miedzy kamera a sterownikiem."
+
   # Reguły przekrojowe (augment) dopisujące obowiązkowe ostrzeżenia regulacyjne i operacyjne.
   - id: A01_SENSITIVE_DATA_WARNING
     priority: 100

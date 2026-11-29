@@ -1856,3 +1856,591 @@ methods:
       - "Scheduler bez warmup na dużym modelu: skok loss na starcie i niestabilność."
     source: "Dokumentacja Transformers + Loshchilov & Hutter (AdamW, 2019)"
     status: "tylko opis"
+
+  - id: dspy_gepa
+    name: "DSPy + GEPA: programatyczna optymalizacja promptow (weight-free)"
+    family: non_training_alternatives
+    when_to_use: "Jako obowiazkowy Krok 0 przed trenowaniem wag, gdy masz < 500 przykladow, zmienne wymagania lub mierzalna metryke zadania bez potrzeby zmiany wag."
+    when_not_to_use: "Gdy wymagana jest modyfikacja wiedzy domenowej offline na malym modelu lokalnym bez dostepu do API/wiekszego modelu."
+    data_format: "Pary input/expected_output w JSONL + deterministyczna funkcja oceny (metryka)."
+    data_volume_hint: "20-500 przykladow walidacyjnych z podzialem train/val."
+    hardware: "CPU + API modelu lub lokalny serwer inferencji (0 GPU do treningu wag)."
+    tool: "DSPy (GEPA / MIPROv2)"
+    config_template: null
+    metrics:
+      - "metryka zadaniowa (exact match, JSON validity, F1) na holdout"
+      - "koszt wywolan w USD na iteracje optymalizacji"
+    common_errors:
+      - "Brak zamrozonego zbioru testowego (przeuczenie promptu na zbiorze dev)."
+      - "Subiektywna metryka bez deterministycznego weryfikatora."
+    source: "Stanford NLP DSPy + GEPA (Reflective Genetic-Pareto Optimization)"
+    status: "tylko opis"
+    trust_tier: "verified_cpu"
+    paradigm: "weight_free_control"
+    lifecycle_stage: "weight_free_baseline"
+    modalities: ["text"]
+    adapter_id: "dspy_gepa"
+
+  - id: textgrad
+    name: "TextGrad: optymalizacja przez gradienty tekstowe"
+    family: non_training_alternatives
+    when_to_use: "Gdy optymalizujesz wielokrokowy pipeline agentowy, prompty systemowe lub kod bez aktualizacji wag sieci."
+    when_not_to_use: "Gdy masz prosta klasyfikacje lub budzet pozwala tylko na lekkie reguly."
+    data_format: "Przyklady wejscia i kryterium oceny jakosci w jezyku naturalnym."
+    data_volume_hint: "20-200 przykladow."
+    hardware: "CPU + silnik inferencji LLM."
+    tool: "TextGrad"
+    config_template: null
+    metrics:
+      - "wynik ewaluatora na holdout przed i po optymalizacji"
+    common_errors:
+      - "Niestabilny model krytyka generujacy sprzeczne poprawki."
+    source: "Yuksekgonul et al. (TextGrad)"
+    status: "tylko opis"
+    paradigm: "weight_free_control"
+    lifecycle_stage: "weight_free_baseline"
+    modalities: ["text"]
+
+  - id: dapo
+    name: "DAPO: Decoupled Clip and Dynamic Sampling Policy Optimization"
+    family: alignment
+    when_to_use: "Gdy trenujesz modele rozumujace RLVR w wiekszej skali i standardowy GRPO cierpi na kolaps entropii lub niestabilne obcinanie gradientow."
+    when_not_to_use: "Gdy nie masz deterministycznego weryfikatora albo brak GPU na rollouty RL."
+    data_format: "Prompty + deterministyczny weryfikator odpowiedzi (kod, matematyka, schemat)."
+    data_volume_hint: "1000+ zadan z weryfikatorem."
+    hardware: "GPU >= 24 GB VRAM (1 GPU przez TRL lub klaster przez veRL)."
+    tool: "TRL / veRL"
+    config_template: null
+    metrics:
+      - "pass rate na weryfikatorze"
+      - "entropia polityki i srednia dlugosc odpowiedzi"
+    common_errors:
+      - "Brak dynamicznego filtrowania grup o zerowej wariancji nagrod."
+    source: "DAPO paper + open source RLVR implementations"
+    status: "tylko opis"
+    paradigm: "rl_preferences_imitation"
+    lifecycle_stage: "post_training"
+    modalities: ["text"]
+    adapter_id: "trl_llm"
+
+  - id: dr_grpo
+    name: "Dr. GRPO: bezobciazeniowa optymalizacja grupowa bez skalowania odchyleniem"
+    family: alignment
+    when_to_use: "Domyslny nastepca klasycznego GRPO przy zadaniach RLVR na 1 lub wielu GPU, eliminujacy obciazenie dlugosci odpowiedzi."
+    when_not_to_use: "Gdy zadanie nie ma weryfikowalnej nagrody (wtedy uzyj SFT lub DPO/ORPO)."
+    data_format: "Prompty + oczekiwane wyjscie / funkcja nagrody."
+    data_volume_hint: "500-5000 przykladow z weryfikatorem."
+    hardware: "GPU >= 16-24 GB VRAM (QLoRA/LoRA w TRL)."
+    tool: "TRL (GRPOTrainer), veRL"
+    config_template: null
+    metrics:
+      - "pass@1 / pass@k na zbiorze holdout"
+      - "stabilnosc dlugosci odpowiedzi"
+    common_errors:
+      - "Brak kary lub walidacji na nieskonczone powtorzenia w odpowiedzi."
+    source: "Understanding R1-Zero-Like Training (Dr. GRPO)"
+    status: "tylko opis"
+    paradigm: "rl_preferences_imitation"
+    lifecycle_stage: "post_training"
+    modalities: ["text"]
+    adapter_id: "trl_llm"
+
+  - id: gspo_cispo
+    name: "GSPO / CISPO: sekwencyjne i odpolitykowe algorytmy RL dla MoE i dlugiego kontekstu"
+    family: alignment
+    when_to_use: "Przy treningu RL na architekturach MoE lub dlugich generacjach, gdzie klasyczny token-level clipping powoduje rozjazd dystrybucji."
+    when_not_to_use: "Na malych gestych modelach na 1 GPU (tam prostszy Dr. GRPO w zupelnosci wystarcza)."
+    data_format: "Zadania RLVR i wielokrokowe trajektorie."
+    data_volume_hint: "Kilka tysiecy+ trajektorii."
+    hardware: "Wielokartowe GPU (FSDP / Megatron + vLLM/SGLang)."
+    tool: "veRL / SLIME"
+    config_template: null
+    metrics:
+      - "pass rate i metryka dryftu KL"
+    common_errors:
+      - "Stale rollouty bez kontroli staleness ratio."
+    source: "GSPO / CISPO research papers"
+    status: "tylko opis"
+    paradigm: "rl_preferences_imitation"
+    lifecycle_stage: "post_training"
+    modalities: ["text"]
+    adapter_id: "agentic_rl_verl"
+
+  - id: on_policy_distillation
+    name: "On-Policy Distillation (OPD): destylacja na probkach wlasnej polityki ucznia"
+    family: alignment
+    when_to_use: "Gdy chcesz przeniesc zdolnosci duzego modelu nauczyciela na maly model ucznia bez rozziewu train-inference typowego dla statycznego SFT."
+    when_not_to_use: "Gdy nie masz modelu nauczyciela potrafiacego oceniac logity lub prefiksy w czasie rzeczywistym."
+    data_format: "Zestaw promptow do probkowania trajektorii przez model ucznia."
+    data_volume_hint: "1000-20000 promptow."
+    hardware: "GPU mieszczace jednoczesnie ucznia i serwer nauczyciela (lub dwa wezly)."
+    tool: "TRL (GKDTrainer), Agent-R1, veRL"
+    config_template: null
+    metrics:
+      - "wynik na benchmarku holdout vs statyczne SFT na danych nauczyciela"
+      - "KL divergence miedzy uczniem a nauczycielem"
+    common_errors:
+      - "Niezgodny tokenizer miedzy nauczycielem a uczniem."
+    source: "Agarwal et al. (On-Policy Distillation / GKD)"
+    status: "tylko opis"
+    paradigm: "weight_free_control"
+    lifecycle_stage: "post_training"
+    modalities: ["text"]
+    adapter_id: "trl_llm"
+
+  - id: agentic_multi_turn_rl
+    name: "Agentic Multi-Turn RL: uczenie ze wzmocnieniem dla narzedzi i petli wielokrokowych"
+    family: alignment
+    when_to_use: "Gdy model musi planowac wielokrokowe wywolania narzedzi, terminala lub kodu w interakcji ze srodowiskiem (sandbox)."
+    when_not_to_use: "Gdy zadanie zamyka sie w pojedynczym pytaniu i odpowiedzi bez wywolan zewnetrznych."
+    data_format: "Srodowiska interaktywne (Gym/sandbox) + funkcje nagrody na koniec epizodu."
+    data_volume_hint: "Kilka tysiecy scenariuszy z deterministycznym srodowiskiem testowym."
+    hardware: "Klaster GPU z asynchronicznym silnikiem rolloutow (Ray + vLLM/SGLang)."
+    tool: "veRL, SkyRL, prime-rl, AReaL, Agent-R1"
+    config_template: null
+    metrics:
+      - "success rate koncowy w srodowisku"
+      - "srednia liczba krokow i bledow wywolan narzedzi"
+    common_errors:
+      - "Brak izolowanego sandboxa dla kodu generowanego przez agenta podczas treningu."
+    source: "SkyRL, Agent-R1, prime-rl, AReaL documentation"
+    status: "tylko opis"
+    paradigm: "rl_preferences_imitation"
+    lifecycle_stage: "post_training"
+    modalities: ["text", "rl"]
+    adapter_id: "agentic_rl_verl"
+
+  - id: wsd_midtraining
+    name: "Mid-training (WSD Annealing / Long-Context Extension)"
+    family: pretraining
+    when_to_use: "Gdy chcesz rozbudowac zdolnosci modelu bazowego (np. dlugi kontekst, kod, wiedza specjalistyczna) z uzyciem harmonogramu Warmup-Stable-Decay."
+    when_not_to_use: "Do prostego formatowania odpowiedzi instrukcyjnych (wystarczy SFT/LoRA)."
+    data_format: "Wysokiej jakosci mieszanka korpusow tekstowych i dlugich dokumentow."
+    data_volume_hint: "Od kilkuset milionow do dziesiatek miliardow tokenow."
+    hardware: "Wielokartowe GPU (FSDP2 / Context Parallelism)."
+    tool: "TorchTitan, OLMo, Nanotron, Megatron-LM"
+    config_template: null
+    metrics:
+      - "perplexity na dlugim kontekscie oraz needle-in-a-haystack"
+    common_errors:
+      - "Rozszerzenie RoPE bez proporcjonalnego wzrostu bazy theta i fazy annealing."
+    source: "MiniCPM WSD + TorchTitan recipes"
+    status: "tylko opis"
+    paradigm: "self_supervised_generative"
+    lifecycle_stage: "mid_training"
+    modalities: ["text"]
+    adapter_id: "pretrain_torchtitan"
+
+  - id: diffusion_llm
+    name: "Diffusion LLM (dLLM): nieliniowe, rownolegle generowanie tekstu przez dyfuzje"
+    family: pretraining
+    when_to_use: "Badawczo lub gdy potrzebujesz iteracyjnego odszumiania calych blokow tekstu, edycji dwukierunkowej albo szybkiego dekodowania rownoleglego."
+    when_not_to_use: "W standardowych wdrozeniach produkcyjnych wymagajacych dojrzalego serwowania vLLM/llama.cpp."
+    data_format: "Korpusy tekstowe lub pary instrukcyjne z maskowaniem blokowym."
+    data_volume_hint: "Od kilku tysiecy przykladow (post-training) po miliardy tokenow (pretraining)."
+    hardware: "GPU >= 24 GB VRAM."
+    tool: "LLaDA, d3LLM-v2, PyTorch"
+    config_template: null
+    metrics:
+      - "jakosc zadaniowa vs liczba krokow odszumiania"
+    common_errors:
+      - "Proba uruchomienia dLLM w standardowym potoku KV-cache autoregresyjnym."
+    source: "LLaDA & d3LLM-v2 open source frameworks"
+    status: "tylko opis"
+    paradigm: "self_supervised_generative"
+    lifecycle_stage: "pretraining"
+    modalities: ["text"]
+
+  - id: muon_optimizer
+    name: "Muon Optimizer: ortogonalizacja gradientow macierzowych (Newton-Schulz)"
+    family: scaling
+    when_to_use: "W pretrainingu i mid-trainingu warstw macierzowych transformerow zamiast AdamW dla przyspieszenia zbieznosci i mniejszego narzutu stanow optymalizatora."
+    when_not_to_use: "Dla warstw embeddingow i glowic skalarnych (tam nadal stosuj AdamW w ukladzie hybrydowym)."
+    data_format: "Nie dotyczy (optymalizator treningowy)."
+    data_volume_hint: "Nie dotyczy."
+    hardware: "GPU CUDA (FP16/BF16/FP8)."
+    tool: "TorchTitan, modded-nanogpt, PyTorch"
+    config_template: null
+    metrics:
+      - "loss / bits-per-byte w funkcji czasu i FLOPs vs AdamW"
+    common_errors:
+      - "Zastosowanie Muon do wektorow 1D lub embeddingow zamiast hybrydy Muon + AdamW."
+    source: "Keller Jordan et al. (Muon optimizer)"
+    status: "tylko opis"
+    paradigm: "infrastructure_scaling"
+    lifecycle_stage: "pretraining"
+    modalities: ["text", "vision"]
+    efficiency_tags: ["muon"]
+
+  - id: galore
+    name: "GaLore: Gradient Low-Rank Projection dla pelnego treningu przy niskim VRAM"
+    family: scaling
+    when_to_use: "Gdy chcesz trenowac wszystkie wagi modelu (bez zamrazania jak w LoRA), ale nie miescisz stanow optymalizatora AdamW w pamieci GPU."
+    when_not_to_use: "Gdy QLoRA daje porownywalna jakosc i szybciej miesci sie na malej karcie."
+    data_format: "Nie dotyczy (technika projekcji gradientow)."
+    data_volume_hint: "Nie dotyczy."
+    hardware: "GPU 16-24 GB+ VRAM."
+    tool: "galore-torch, Transformers Trainer, LLaMA-Factory"
+    config_template: null
+    metrics:
+      - "szczytowy VRAM i metryka zadaniowa vs LoRA / Full FT"
+    common_errors:
+      - "Zbyt rzadka aktualizacja podprzestrzeni SVD powodujaca stagnacje."
+    source: "Zhao et al. (GaLore, 2024)"
+    status: "tylko opis"
+    paradigm: "infrastructure_scaling"
+    lifecycle_stage: "post_training"
+    modalities: ["text"]
+    efficiency_tags: ["galore"]
+
+  - id: liger_kernel
+    name: "Liger-Kernel: zlaczone kernele Triton dla treningu LLM"
+    family: scaling
+    when_to_use: "Przy kazdym fine-tuningu i pretrainingu na GPU CUDA w celu zmniejszenia zuzycia VRAM na logitach (CrossEntropy) i przyspieszenia o 20-40%."
+    when_not_to_use: "Na CPU lub Apple MPS bez wsparcia Triton CUDA."
+    data_format: "Nie dotyczy (optymalizacja kerneli)."
+    data_volume_hint: "Nie dotyczy."
+    hardware: "NVIDIA GPU z obsluga Triton."
+    tool: "liger-kernel, TRL, Axolotl"
+    config_template: null
+    metrics:
+      - "tokens/sec oraz szczytowy VRAM"
+    common_errors:
+      - "Niezgodna wersja Triton / PyTorch na starszym sterowniku CUDA."
+    source: "LinkedIn Liger-Kernel open source repository"
+    status: "tylko opis"
+    paradigm: "infrastructure_scaling"
+    lifecycle_stage: "post_training"
+    modalities: ["text"]
+    efficiency_tags: ["liger_kernel"]
+
+  - id: fp8_nvfp4_training
+    name: "Trening niskiej precyzji FP8 / NVFP4 (Hopper / Blackwell)"
+    family: scaling
+    when_to_use: "W duzym pretrainingu i wydajnym post-trainingu na nowoczesnych GPU (H100/B200), gdzie przepustowosc pamieci i Tensor Cores w FP8/FP4 podwaja tempo."
+    when_not_to_use: "Na starszych kartach (Ampere i starsze) bez sprzetowego wsparcia FP8."
+    data_format: "Nie dotyczy (precyzja obliczen)."
+    data_volume_hint: "Nie dotyczy."
+    hardware: "NVIDIA Hopper (H100/H200) lub Blackwell."
+    tool: "Transformer Engine, TorchTitan, TorchAO, prime-rl"
+    config_template: null
+    metrics:
+      - "stabilnosc loss wzgledem biegu referencyjnego bf16"
+    common_errors:
+      - "Brak blokowego skalowania (block-wise scaling) w FP4 prowadzacy do dywergencji."
+    source: "NVIDIA Transformer Engine + TorchAO docs"
+    status: "tylko opis"
+    paradigm: "infrastructure_scaling"
+    lifecycle_stage: "pretraining"
+    modalities: ["text", "vision"]
+    efficiency_tags: ["fp8", "nvfp4"]
+
+  - id: bitnet_158
+    name: "BitNet b1.58: trening modeli z wagami trojwartosciowymi {-1, 0, 1}"
+    family: efficiency
+    when_to_use: "Gdy budujesz od zera lub adaptujesz ultraszybki model pod inferencje CPU/edge bez mnozen zmiennoprzecinkowych."
+    when_not_to_use: "Jako szybki adapter na standardowym modelu FP16 bez dedykowanego treningu QAT."
+    data_format: "Korpus tekstowy do pretrainingu lub dlugiego QAT."
+    data_volume_hint: "Miliardy tokenow (od zera) lub setki milionow (konwersja QAT)."
+    hardware: "GPU do treningu, inferencja na CPU/NPU przez dedykowane kernele."
+    tool: "bitnet.cpp, PyTorch"
+    config_template: null
+    metrics:
+      - "perplexity i predkosc tok/s na CPU"
+    common_errors:
+      - "Zbyt krotkie dostrajanie przy probie konwersji modelu FP16 do 1.58-bit."
+    source: "Microsoft BitNet b1.58"
+    status: "tylko opis"
+    paradigm: "infrastructure_scaling"
+    lifecycle_stage: "compression_serving"
+    modalities: ["text"]
+    efficiency_tags: ["bitnet"]
+
+  - id: speculative_decoding_eagle
+    name: "Speculative Decoding & EAGLE: trening glowicy szkicujacej dla szybkiego serwowania"
+    family: efficiency
+    when_to_use: "Gdy chcesz przyspieszyc inferencje duzego LLM ok. 2x bez utraty dokladnosci dystrybucji wyjscia."
+    when_not_to_use: "Przy bardzo wysokim batchowaniu (tam waskim gardlem jest obliczenie, nie przepustowosc pamieci)."
+    data_format: "Trajektorie i ukryte reprezentacje generowane przez model docelowy."
+    data_volume_hint: "10000+ probek wygenerowanych przez model docelowy."
+    hardware: "GPU >= 24 GB VRAM."
+    tool: "EAGLE, SpecForge, vLLM, SGLang"
+    config_template: null
+    metrics:
+      - "wspolczynnik akceptacji tokenow (acceptance rate) i tok/s"
+    common_errors:
+      - "Trening draftu na innej dystrybucji danych niz ruch produkcyjny."
+    source: "Li et al. (EAGLE / EAGLE-2 / EAGLE-3)"
+    status: "tylko opis"
+    paradigm: "infrastructure_scaling"
+    lifecycle_stage: "compression_serving"
+    modalities: ["text"]
+
+  - id: machine_unlearning
+    name: "Machine Unlearning: selektywne usuwanie wiedzy lub danych z wag modelu"
+    family: efficiency
+    when_to_use: "Gdy po treningu musisz usunac wplyw konkretnych rekordow (prawo do bycia zapomnianym, prawa autorskie) bez kosztownego treningu od zera."
+    when_not_to_use: "Jako wymowka dla braku bramki PII przed treningiem (zawsze filtruj dane przed krokiem 1!)."
+    data_format: "Zbior forget_set (do zapomnienia) + retain_set (do zachowania jakosci)."
+    data_volume_hint: "Setki przykladow forget + kilka tysiecy przykladow retain."
+    hardware: "GPU >= 16-24 GB VRAM."
+    tool: "Open-Unlearning, PyTorch"
+    config_template: null
+    metrics:
+      - "skutecznosc zapomnienia (forget quality / MIA) vs spadek na retain_set"
+    common_errors:
+      - "Zniszczenie ogolnych zdolnosci modelu przez gradient ascent bez kotwicy retain."
+    source: "Open-Unlearning benchmark & NPO/GradDiff literature"
+    status: "tylko opis"
+    paradigm: "weight_free_control"
+    lifecycle_stage: "post_hoc_control"
+    modalities: ["text"]
+
+  - id: sae_steering
+    name: "Mechanistic Interpretability & SAE Steering (Sparse Autoencoders)"
+    family: efficiency
+    when_to_use: "Gdy chcesz zdiagnozowac i sterowac konkretnymi cechami w aktywacjach transformera (bezpieczenstwo, redukcja halucynacji, ton) bez klasycznego fine-tuningu."
+    when_not_to_use: "Gdy potrzebujesz dodac nowa wiedze lub format JSON (wtedy lepsze jest SFT/DSPy)."
+    data_format: "Aktywacje warstwy rezydualnej zbierane na roznorodnym korpusie."
+    data_volume_hint: "Miliony tokenow aktywacji do treningu SAE."
+    hardware: "GPU >= 16-24 GB VRAM."
+    tool: "SAELens, TransformerLens"
+    config_template: null
+    metrics:
+      - "L0 sparsity, wyjasniona wariancja (explained variance) oraz delta zachowania przy steeringu"
+    common_errors:
+      - "Martwe cechy (dead latents) bez resampingu podczas treningu SAE."
+    source: "SAELens open source library"
+    status: "tylko opis"
+    paradigm: "weight_free_control"
+    lifecycle_stage: "post_hoc_control"
+    modalities: ["text"]
+
+  - id: hpo_optuna
+    name: "Hyperparameter Optimization (Optuna / Ray Tune)"
+    family: learning_schemes
+    when_to_use: "Gdy model bazowy dziala stabilnie i chcesz systematycznie dobrac LR, regularyzacje, liczbe lisci GBDT lub range LoRA pod stala metryke walidacyjna."
+    when_not_to_use: "Przed naprawa danych i baseline (strojenie hiperparametrow na wadliwym zbiorze tylko przeucza walidacje)."
+    data_format: "Przestrzen przeszukiwan + ustalony zbior train/val."
+    data_volume_hint: "10-100 probek (trials) z przycinaniem wczesnym (pruning)."
+    hardware: "CPU (dla tabular/DSPy) lub GPU (dla sieci)."
+    tool: "Optuna, Ray Tune"
+    config_template: null
+    metrics:
+      - "najlepsza metryka walidacyjna i test koncowy na nieuzywanym holdout"
+    common_errors:
+      - "Przeuczenie zbioru walidacyjnego przez setki prob bez osobnego testu koncowego."
+    source: "Optuna & Ray Tune documentation"
+    status: "tylko opis"
+    paradigm: "supervised_representation"
+    lifecycle_stage: "post_training"
+    modalities: ["tabular", "text", "vision"]
+
+  - id: autoresearch_loop
+    name: "Autonomous Experiment Loop (wzorzec autoresearch: hipoteza -> run -> keep/revert)"
+    family: learning_schemes
+    when_to_use: "Gdy masz ograniczony budzet czasu/kosztu na pojedynczy bieg i zamrozona metryke, a agent ma iteracyjnie testowac kolejne hipotezy z automatycznym keep/revert."
+    when_not_to_use: "Gdy brak deterministycznej ewaluacji lub limitow stop-loss."
+    data_format: "Zamrozone dane + definicja przestrzeni zmian (prompty lub hiperparametry)."
+    data_volume_hint: "Ustalony zbior train/val/holdout."
+    hardware: "Dowolne (0 GPU dla promptow, 1 GPU dla wag)."
+    tool: "mltk loop (autoresearch pattern), Optuna"
+    config_template: null
+    metrics:
+      - "poprawa glownej metryki wzgledem najlepszego punktu odniesienia"
+    common_errors:
+      - "Modyfikacja skryptu ewaluacji przez agenta zamiast zamrozonego holdout."
+    source: "Autoresearch pattern (fixed-budget single-metric experiment loop)"
+    status: "tylko opis"
+    trust_tier: "verified_cpu"
+    paradigm: "weight_free_control"
+    lifecycle_stage: "post_training"
+    modalities: ["text", "tabular"]
+
+  - id: ssm_mamba_hybrid
+    name: "SSM / Mamba i architektury hybrydowe (liniowa zlozonosc dla dlugich sekwencji)"
+    family: model_types
+    when_to_use: "Gdy modelujesz bardzo dlugie sekwencje (sygnaly, genomika, dlugi kontekst) i uwaga kwadratowa transformera przekracza pamiec."
+    when_not_to_use: "Gdy zadanie wymaga precyzyjnego kopiowania w kontekscie i wystarczy standardowy transformer z Flash Attention."
+    data_format: "Sekwencje tekstowe, sygnaly lub tokeny DNA/czasowe."
+    data_volume_hint: "Tysiace dlugich sekwencji."
+    hardware: "GPU CUDA z kernelem mamba-ssm / Triton."
+    tool: "mamba-ssm, Transformers, PyTorch"
+    config_template: null
+    metrics:
+      - "perplexity / F1 na dlugich oknach oraz zuzycie pamieci w funkcji dlugosci"
+    common_errors:
+      - "Problemy z kompilacja selektywnego skanu CUDA przy niezgodnym kompilatorze nvcc."
+    source: "Gu & Dao (Mamba / Mamba-2)"
+    status: "tylko opis"
+    paradigm: "self_supervised_generative"
+    lifecycle_stage: "pretraining"
+    modalities: ["text", "time_series"]
+
+  - id: video_dit_flow
+    name: "Video DiT & Flow Matching (generacja wideo i audio-wideo)"
+    family: model_types
+    when_to_use: "Gdy trenujesz LoRA lub fine-tuning modeli generacji wideo i animacji opartych o Diffusion Transformers (DiT) i Flow Matching."
+    when_not_to_use: "Gdy wystarcza generacja pojedynczych klatek/obrazow bez spojnosci czasowej."
+    data_format: "Klipy MP4 + podpisy tekstowe (captions) o spojnych rozdzielczosciach i FPS."
+    data_volume_hint: "50-1000 klipow o wysokiej jakosci dla LoRA."
+    hardware: "GPU >= 24-48 GB VRAM (z offloadingiem lub multi-GPU)."
+    tool: "FastVideo, SimpleTuner, DiffSynth-Studio, Diffusers"
+    config_template: null
+    metrics:
+      - "FVD, spojnosc czasowa i ocena wizualna na stalych seedach"
+    common_errors:
+      - "Brak wstępnego cache'owania latentow VAE i embeddingow tekstu (OOM)."
+    source: "FastVideo, SimpleTuner, DiffSynth-Studio"
+    status: "tylko opis"
+    paradigm: "self_supervised_generative"
+    lifecycle_stage: "post_training"
+    modalities: ["video"]
+    adapter_id: "diffusion_flow"
+
+  - id: vla_robotics
+    name: "VLA (Vision-Language-Action) i polityki dyfuzyjne dla robotyki"
+    family: model_types
+    when_to_use: "Gdy trenujesz modele sterowania robotem laczace obraz z kamer, instrukcje jezykowe i trajektorie stanow/akcji."
+    when_not_to_use: "Dla czysto tekstowych lub tabelarycznych zadan decyzyjnych."
+    data_format: "Epizody demonstracji (wideo + stany przegubow + wektory akcji, np. format LeRobot)."
+    data_volume_hint: "50-500 demonstracji dla adaptacji zadania, tysiace dla polityk ogolnych."
+    hardware: "GPU >= 24 GB VRAM do treningu polityki."
+    tool: "LeRobot (Hugging Face), OpenVLA"
+    config_template: null
+    metrics:
+      - "task success rate w symulatorze lub na stanowisku"
+    common_errors:
+      - "Niezgodnosc czestotliwosci probkowania kamer i wektorow akcji."
+    source: "Hugging Face LeRobot & OpenVLA"
+    status: "tylko opis"
+    paradigm: "rl_preferences_imitation"
+    lifecycle_stage: "post_training"
+    modalities: ["robotics", "vision"]
+    adapter_id: "robotics_lerobot"
+
+  - id: tabular_foundation_tabpfn
+    name: "Tabular Foundation Models (TabPFN / TabICL): uczenie w kontekscie dla tabel"
+    family: model_types
+    when_to_use: "Dla malych i srednich zbiorow tabelarycznych (do ok. 10 000 wierszy), gdzie pretrenowany transformer tabelaryczny osiaga wynik SOTA bez strojenia."
+    when_not_to_use: "Dla wielomilionowych tabel (wtedy LightGBM/CatBoost sa szybsze i skalowalniejsze)."
+    data_format: "Tabele CSV/Parquet z kolumnami numerycznymi/kategorycznymi i etykieta."
+    data_volume_hint: "100-10000 wierszy, do ~500 cech."
+    hardware: "CPU dla malych tabel lub 1 GPU (8+ GB VRAM) dla szybkiej inferencji i fine-tuningu."
+    tool: "TabPFN, AutoGluon"
+    config_template: null
+    metrics:
+      - "ROC-AUC / PR-AUC, LogLoss, Brier score"
+    common_errors:
+      - "Przekroczenie limitu wierszy/kolumn bez podzialu lub redukcji cech."
+    source: "PriorLabs TabPFN & AutoGluon"
+    status: "tylko opis"
+    paradigm: "classical_statistical"
+    lifecycle_stage: "post_training"
+    modalities: ["tabular"]
+    adapter_id: "tabular_gbdt"
+
+  - id: timeseries_foundation_chronos
+    name: "Time-Series Foundation Models (Chronos / TimesFM): zero-shot i fine-tuning prognoz"
+    family: model_types
+    when_to_use: "Gdy prognozujesz szeregi czasowe w trybie zero-shot lub po lekkim fine-tuningu na wielu powiazanych seriach."
+    when_not_to_use: "Gdy masz silne zmienne egzogeniczne i wystarcza prosty model GBDT z cechami opoznien."
+    data_format: "Szeregi czasowe (timestamp, series_id, target) z zachowaniem chronologii."
+    data_volume_hint: "Od dziesiatek serii (zero-shot) po tysiace serii (fine-tuning)."
+    hardware: "CPU dla malych zbiorow lub GPU 8-16 GB VRAM."
+    tool: "Chronos (AutoGluon), Time-Series-Library (TSLib), sktime"
+    config_template: null
+    metrics:
+      - "MASE, WQL (Weighted Quantile Loss), sMAPE, RMSE"
+    common_errors:
+      - "Losowe tasowanie okien czasowych powodujace wyciek przyszlosci."
+    source: "Amazon Chronos & AutoGluon TimeSeries"
+    status: "tylko opis"
+    paradigm: "self_supervised_generative"
+    lifecycle_stage: "post_training"
+    modalities: ["time_series"]
+    adapter_id: "timeseries_chronos"
+
+  - id: graph_neural_networks
+    name: "Graph Machine Learning (GNN / ST-GNN): sieci na grafach i relacjach"
+    family: model_types
+    when_to_use: "Gdy dane maja naturalna strukture grafu (transakcje, czasteczki, sieci spolecznosciowe, ruch w sieci) i liczy sie topologia polaczen."
+    when_not_to_use: "Gdy dane sa niezaleznymi wierszami tabelarycznymi (wtedy GBDT wygrywa)."
+    data_format: "Listy wezlow, krawedzi (edge_index) oraz cechy wezlow/krawedzi."
+    data_volume_hint: "Od setek grafow po grafy z milionami krawedzi."
+    hardware: "CPU lub GPU 8-24 GB VRAM."
+    tool: "PyTorch Geometric (PyG), DGL"
+    config_template: null
+    metrics:
+      - "ROC-AUC (link prediction), Macro-F1 (node classification), MAE (graph regression)"
+    common_errors:
+      - "Wyciek sasiedztwa miedzy train a test przy losowym podziale krawedzi (transductive leak)."
+    source: "PyTorch Geometric documentation"
+    status: "tylko opis"
+    paradigm: "supervised_representation"
+    lifecycle_stage: "post_training"
+    modalities: ["graph"]
+    adapter_id: "graph_sciml"
+
+  - id: physics_informed_pinn
+    name: "SciML & Physics-Informed Neural Networks (PINN / Neural Operators)"
+    family: model_types
+    when_to_use: "Gdy trenujesz modele surogatowe w naukach scislych i inzynierii, wbudowujac rownania rozniczkowe i prawa zachowania bezposrednio w funkcje straty."
+    when_not_to_use: "Dla klasycznych zadan biznesowych bez znanych praw fizycznych."
+    data_format: "Siatki wspolrzednych przestrzenno-czasowych, warunki brzegowe i pola fizyczne."
+    data_volume_hint: "Punkty kolokacji + dane brzegowe/symulacyjne."
+    hardware: "GPU CUDA (czesto wymagane fp32/fp64 dla dokladnych pochodnych)."
+    tool: "NVIDIA PhysicsNeMo, DeepXDE, PyTorch"
+    config_template: null
+    metrics:
+      - "blad L2 wzgledem solvera numerycznego i residuum rownan PDE"
+    common_errors:
+      - "Uzycie niskiej precyzji fp16 niszczacej wyzsze pochodne w automatycznym rozniczkowaniu."
+    source: "NVIDIA PhysicsNeMo documentation"
+    status: "tylko opis"
+    paradigm: "supervised_representation"
+    lifecycle_stage: "post_training"
+    modalities: ["sciml"]
+    adapter_id: "graph_sciml"
+
+  - id: causal_ml
+    name: "Causal ML: estymacja efektow przyczynowych (CATE / Uplift / Do-Calculus)"
+    family: model_types
+    when_to_use: "Gdy nie pytasz o korelacje, lecz o efekt interwencji (co sie stanie, jesli zmienimy cene, leczenie lub komunikat)."
+    when_not_to_use: "Gdy interesuje Cie wylacznie czysta predykcja bez podejmowania interwencji."
+    data_format: "Dane obserwacyjne lub eksperymenty A/B: cechy X, interwencja T, wynik Y."
+    data_volume_hint: "Tysiace obserwacji z dobrym pokryciem grup (positivity)."
+    hardware: "CPU."
+    tool: "DoWhy, EconML, CausalML"
+    config_template: null
+    metrics:
+      - "Qini / AUUC, testy refutacji (placebo treatment, random common cause)"
+    common_errors:
+      - "Kontrolowanie zmiennych posredniczacych lub koliderow bez grafu przyczynowego (DAG)."
+    source: "DoWhy & EconML documentation"
+    status: "tylko opis"
+    paradigm: "classical_statistical"
+    lifecycle_stage: "post_training"
+    modalities: ["tabular", "sciml"]
+    adapter_id: "graph_sciml"
+
+  - id: bayesian_probabilistic_ml
+    name: "Bayesian & Probabilistic ML (MCMC / Variational Inference): pelna niepewnosc"
+    family: model_types
+    when_to_use: "Gdy potrzebujesz uczciwych przedzialow ufnosci, masz malo danych i silna wiedze domenowa w rozkladach a priori (priors)."
+    when_not_to_use: "Dla wielomiliardowych sieci obrazowych lub LLM."
+    data_format: "Dane tabelaryczne lub hierarchiczne z definicja modelu generatywnego."
+    data_volume_hint: "Od kilkudziesieciu do dziesiatek tysiecy obserwacji."
+    hardware: "CPU wielordzeniowy lub GPU z JAX/NumPyro."
+    tool: "PyMC, NumPyro, Stan"
+    config_template: null
+    metrics:
+      - "R-hat (< 1.01), ESS, ELPD-LOO i posterior predictive checks"
+    common_errors:
+      - "Ignorowanie dywergencji w probniku NUTS i niesprawdzony wykres diagnostyczny lancuchow."
+    source: "PyMC & NumPyro documentation"
+    status: "tylko opis"
+    paradigm: "classical_statistical"
+    lifecycle_stage: "post_training"
+    modalities: ["tabular", "sciml"]
+    adapter_id: "graph_sciml"

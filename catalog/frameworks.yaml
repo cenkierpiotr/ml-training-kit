@@ -1,0 +1,357 @@
+version: 1
+description: >
+  Katalog frameworkow i narzedzi open source ekosystemu treningu modeli (2025-2026),
+  rozdzielony od abstrakcyjnych kart metod i powiazany z izolowanymi srodowiskami runtime.
+
+frameworks:
+  - id: trl
+    name: "TRL (Transformer Reinforcement Learning)"
+    category: llm_finetuning
+    repo: "https://github.com/huggingface/trl"
+    modalities: ["text", "multimodal"]
+    methods: ["sft", "lora", "qlora", "dpo", "orpo", "kto", "simpo", "grpo", "dr_grpo", "on_policy_distillation"]
+    runtime_isolation: "uv:backends/pack-llm"
+    license: "Apache-2.0"
+    adapter_id: "trl_llm"
+    trust_tier: "runnable"
+
+  - id: unsloth
+    name: "Unsloth"
+    category: llm_finetuning
+    repo: "https://github.com/unslothai/unsloth"
+    modalities: ["text", "multimodal"]
+    methods: ["sft", "qlora", "lora", "dpo", "orpo", "grpo"]
+    runtime_isolation: "uv:backends/pack-llm-unsloth"
+    license: "Apache-2.0"
+    adapter_id: "trl_llm"
+    trust_tier: "runnable"
+
+  - id: axolotl
+    name: "Axolotl"
+    category: llm_finetuning
+    repo: "https://github.com/axolotl-ai-cloud/axolotl"
+    modalities: ["text", "multimodal"]
+    methods: ["sft", "qlora", "lora", "dpo", "orpo", "grpo", "continued_pretraining"]
+    runtime_isolation: "uv:backends/pack-llm-axolotl"
+    license: "Apache-2.0"
+    adapter_id: "trl_llm"
+    trust_tier: "runnable"
+
+  - id: llama_factory
+    name: "LLaMA-Factory"
+    category: llm_finetuning
+    repo: "https://github.com/hiyouga/LLaMA-Factory"
+    modalities: ["text", "multimodal"]
+    methods: ["sft", "qlora", "lora", "dpo", "orpo", "galore"]
+    runtime_isolation: "uv:backends/pack-llama-factory"
+    license: "Apache-2.0"
+    adapter_id: null
+    trust_tier: "reference"
+
+  - id: torchtune
+    name: "torchtune"
+    category: llm_finetuning
+    repo: "https://github.com/pytorch/torchtune"
+    modalities: ["text", "multimodal"]
+    methods: ["sft", "lora", "qlora", "dpo", "full_finetuning"]
+    runtime_isolation: "uv:backends/pack-torchtune"
+    license: "BSD-3-Clause"
+    adapter_id: null
+    trust_tier: "reference"
+
+  - id: oumi
+    name: "Oumi"
+    category: llm_finetuning
+    repo: "https://github.com/oumi-ai/oumi"
+    modalities: ["text", "multimodal"]
+    methods: ["sft", "dpo", "grpo", "from_scratch"]
+    runtime_isolation: "uv:backends/pack-oumi"
+    license: "Apache-2.0"
+    adapter_id: null
+    trust_tier: "reference"
+
+  - id: ms_swift
+    name: "ms-swift (ModelScope SWIFT)"
+    category: llm_finetuning
+    repo: "https://github.com/modelscope/ms-swift"
+    modalities: ["text", "vision", "video", "audio", "multimodal"]
+    methods: ["sft", "qlora", "dpo", "grpo", "orpo", "continued_pretraining"]
+    runtime_isolation: "uv:backends/pack-ms-swift"
+    license: "Apache-2.0"
+    adapter_id: null
+    trust_tier: "reference"
+
+  - id: mlx_lm
+    name: "MLX / mlx-lm (Apple Silicon)"
+    category: llm_finetuning
+    repo: "https://github.com/ml-explore/mlx-lm"
+    modalities: ["text"]
+    methods: ["lora", "sft", "dpo", "quantization"]
+    runtime_isolation: "uv:backends/pack-mlx"
+    license: "MIT"
+    adapter_id: null
+    trust_tier: "reference"
+
+  - id: verl
+    name: "veRL (Volcano Engine RL)"
+    category: rl_posttraining
+    repo: "https://github.com/volcengine/verl"
+    modalities: ["text", "rl"]
+    methods: ["grpo", "dr_grpo", "dapo", "gspo_cispo", "rlhf_ppo", "agentic_multi_turn_rl"]
+    runtime_isolation: "oci:verl-ray-vllm"
+    license: "Apache-2.0"
+    adapter_id: "agentic_rl_verl"
+    trust_tier: "runnable"
+
+  - id: openrlhf
+    name: "OpenRLHF"
+    category: rl_posttraining
+    repo: "https://github.com/OpenRLHF/OpenRLHF"
+    modalities: ["text", "rl"]
+    methods: ["rlhf_ppo", "dpo", "grpo", "kto", "reward_model"]
+    runtime_isolation: "oci:openrlhf-ray"
+    license: "Apache-2.0"
+    adapter_id: "agentic_rl_verl"
+    trust_tier: "reference"
+
+  - id: skyrl
+    name: "SkyRL"
+    category: rl_posttraining
+    repo: "https://github.com/NovaSky-AI/SkyRL"
+    modalities: ["text", "rl"]
+    methods: ["agentic_multi_turn_rl", "grpo"]
+    runtime_isolation: "oci:skyrl-ray"
+    license: "Apache-2.0"
+    adapter_id: "agentic_rl_verl"
+    trust_tier: "reference"
+
+  - id: prime_rl
+    name: "prime-rl"
+    category: rl_posttraining
+    repo: "https://github.com/PrimeIntellect-ai/prime-rl"
+    modalities: ["text", "rl"]
+    methods: ["grpo", "dapo", "agentic_multi_turn_rl", "fp8_nvfp4_training"]
+    runtime_isolation: "oci:prime-rl-fsdp2"
+    license: "MIT"
+    adapter_id: "agentic_rl_verl"
+    trust_tier: "reference"
+
+  - id: areal
+    name: "AReaL"
+    category: rl_posttraining
+    repo: "https://github.com/inclusionAI/AReaL"
+    modalities: ["text", "rl"]
+    methods: ["agentic_multi_turn_rl", "grpo"]
+    runtime_isolation: "oci:areal-async"
+    license: "Apache-2.0"
+    adapter_id: null
+    trust_tier: "reference"
+
+  - id: torchtitan
+    name: "TorchTitan"
+    category: pretraining_distributed
+    repo: "https://github.com/pytorch/torchtitan"
+    modalities: ["text"]
+    methods: ["from_scratch", "wsd_midtraining", "fsdp", "muon_optimizer", "fp8_nvfp4_training"]
+    runtime_isolation: "uv:backends/pack-pretrain"
+    license: "BSD-3-Clause"
+    adapter_id: "pretrain_torchtitan"
+    trust_tier: "runnable"
+
+  - id: nanotron
+    name: "Nanotron"
+    category: pretraining_distributed
+    repo: "https://github.com/huggingface/nanotron"
+    modalities: ["text"]
+    methods: ["from_scratch", "ddp", "fsdp"]
+    runtime_isolation: "uv:backends/pack-pretrain"
+    license: "Apache-2.0"
+    adapter_id: "pretrain_torchtitan"
+    trust_tier: "reference"
+
+  - id: olmo
+    name: "OLMo"
+    category: pretraining_distributed
+    repo: "https://github.com/allenai/OLMo"
+    modalities: ["text"]
+    methods: ["from_scratch", "wsd_midtraining"]
+    runtime_isolation: "uv:backends/pack-olmo"
+    license: "Apache-2.0"
+    adapter_id: null
+    trust_tier: "reference"
+
+  - id: megatron_lm
+    name: "Megatron-LM / Megatron-Core"
+    category: pretraining_distributed
+    repo: "https://github.com/NVIDIA/Megatron-LM"
+    modalities: ["text", "multimodal"]
+    methods: ["from_scratch", "moe", "fp8_nvfp4_training"]
+    runtime_isolation: "oci:nvcr-pytorch-megatron"
+    license: "BSD-3-Clause"
+    adapter_id: null
+    trust_tier: "reference"
+
+  - id: litgpt
+    name: "LitGPT"
+    category: pretraining_distributed
+    repo: "https://github.com/Lightning-AI/litgpt"
+    modalities: ["text"]
+    methods: ["from_scratch", "continued_pretraining", "lora", "qlora"]
+    runtime_isolation: "uv:backends/pack-litgpt"
+    license: "Apache-2.0"
+    adapter_id: null
+    trust_tier: "reference"
+
+  - id: timm
+    name: "timm (PyTorch Image Models)"
+    category: multimodal_diffusion_audio
+    repo: "https://github.com/huggingface/pytorch-image-models"
+    modalities: ["vision"]
+    methods: ["vision_classification", "transfer_learning", "linear_probe"]
+    runtime_isolation: "uv:backends/pack-vision"
+    license: "Apache-2.0"
+    adapter_id: "vision_timm"
+    trust_tier: "runnable"
+
+  - id: diffusers_simpletuner
+    name: "Diffusers / SimpleTuner / FastVideo"
+    category: multimodal_diffusion_audio
+    repo: "https://github.com/huggingface/diffusers"
+    modalities: ["vision", "video"]
+    methods: ["vision_diffusion", "flow_matching", "video_dit_flow", "consistency_models"]
+    runtime_isolation: "uv:backends/pack-diffusion"
+    license: "Apache-2.0"
+    adapter_id: "diffusion_flow"
+    trust_tier: "runnable"
+
+  - id: lerobot
+    name: "LeRobot / OpenVLA"
+    category: multimodal_diffusion_audio
+    repo: "https://github.com/huggingface/lerobot"
+    modalities: ["robotics", "vision"]
+    methods: ["vla_robotics", "behavioral_cloning", "dagger"]
+    runtime_isolation: "uv:backends/pack-robotics"
+    license: "Apache-2.0"
+    adapter_id: "robotics_lerobot"
+    trust_tier: "runnable"
+
+  - id: nemo_espnet
+    name: "ESPnet / NVIDIA NeMo / F5-TTS"
+    category: multimodal_diffusion_audio
+    repo: "https://github.com/espnet/espnet"
+    modalities: ["audio"]
+    methods: ["audio_speech"]
+    runtime_isolation: "uv:backends/pack-audio"
+    license: "Apache-2.0"
+    adapter_id: "audio_whisper"
+    trust_tier: "runnable"
+
+  - id: sentence_transformers
+    name: "Sentence-Transformers"
+    category: multimodal_diffusion_audio
+    repo: "https://github.com/UKPLab/sentence-transformers"
+    modalities: ["text", "embeddings"]
+    methods: ["embeddings_rerankers", "infonce", "triplet_loss", "ranking_losses"]
+    runtime_isolation: "uv:backends/pack-embeddings"
+    license: "Apache-2.0"
+    adapter_id: "embeddings_st"
+    trust_tier: "runnable"
+
+  - id: lightgbm_autogluon_tabpfn
+    name: "LightGBM / AutoGluon / TabPFN"
+    category: tabular_ts_graph_sciml
+    repo: "https://github.com/autogluon/autogluon"
+    modalities: ["tabular", "time_series"]
+    methods: ["tabular_gbdt", "tabular_foundation_tabpfn"]
+    runtime_isolation: "uv:backends/pack-tabular"
+    license: "Apache-2.0"
+    adapter_id: "tabular_gbdt"
+    trust_tier: "verified_cpu"
+
+  - id: chronos_tslib
+    name: "Chronos / Time-Series-Library / sktime"
+    category: tabular_ts_graph_sciml
+    repo: "https://github.com/amazon-science/chronos-forecasting"
+    modalities: ["time_series"]
+    methods: ["timeseries_foundation_chronos", "time_series_signals"]
+    runtime_isolation: "uv:backends/pack-timeseries"
+    license: "Apache-2.0"
+    adapter_id: "timeseries_chronos"
+    trust_tier: "runnable"
+
+  - id: pyg_physicsnemo
+    name: "PyTorch Geometric (PyG) / PhysicsNeMo / DoWhy / PyMC"
+    category: tabular_ts_graph_sciml
+    repo: "https://github.com/pyg-team/pytorch_geometric"
+    modalities: ["graph", "sciml", "tabular"]
+    methods: ["graph_neural_networks", "physics_informed_pinn", "causal_ml", "bayesian_probabilistic_ml"]
+    runtime_isolation: "uv:backends/pack-graph-sciml"
+    license: "MIT"
+    adapter_id: "graph_sciml"
+    trust_tier: "runnable"
+
+  - id: dspy
+    name: "DSPy (GEPA / MIPROv2)"
+    category: weight_free_control
+    repo: "https://github.com/stanfordnlp/dspy"
+    modalities: ["text"]
+    methods: ["dspy_gepa", "prompting", "rag", "autoresearch_loop"]
+    runtime_isolation: "uv:backends/pack-weightfree"
+    license: "MIT"
+    adapter_id: "dspy_gepa"
+    trust_tier: "verified_cpu"
+
+  - id: saelens_unlearning
+    name: "SAELens / Open-Unlearning"
+    category: weight_free_control
+    repo: "https://github.com/jbloomAus/SAELens"
+    modalities: ["text"]
+    methods: ["sae_steering", "machine_unlearning"]
+    runtime_isolation: "uv:backends/pack-posthoc"
+    license: "MIT"
+    adapter_id: null
+    trust_tier: "reference"
+
+  - id: datatrove_distilabel
+    name: "DataTrove / NeMo Curator / Distilabel"
+    category: data_eval_export_cloud
+    repo: "https://github.com/huggingface/datatrove"
+    modalities: ["text", "multimodal"]
+    methods: ["llm_teacher_relabeling"]
+    runtime_isolation: "uv:backends/pack-data"
+    license: "Apache-2.0"
+    adapter_id: null
+    trust_tier: "reference"
+
+  - id: inspect_lighteval_evalplus
+    name: "Inspect AI / Lighteval / EvalPlus / lm-eval"
+    category: data_eval_export_cloud
+    repo: "https://github.com/UKGovernmentBEIS/inspect_ai"
+    modalities: ["text", "multimodal"]
+    methods: ["rlvr", "llm_as_judge_eval"]
+    runtime_isolation: "uv:backends/pack-eval"
+    license: "MIT"
+    adapter_id: null
+    trust_tier: "reference"
+
+  - id: torchao_llmcompressor
+    name: "TorchAO / llm-compressor / ExecuTorch / ONNX Runtime"
+    category: data_eval_export_cloud
+    repo: "https://github.com/pytorch/ao"
+    modalities: ["text", "vision", "audio"]
+    methods: ["quantization", "qat", "pruning"]
+    runtime_isolation: "uv:backends/pack-export"
+    license: "BSD-3-Clause"
+    adapter_id: null
+    trust_tier: "reference"
+
+  - id: skypilot_optuna
+    name: "SkyPilot / Ray Train / Optuna"
+    category: data_eval_export_cloud
+    repo: "https://github.com/skypilot-org/skypilot"
+    modalities: ["text", "vision", "tabular", "rl"]
+    methods: ["hpo_optuna", "ddp", "fsdp"]
+    runtime_isolation: "uv:backends/pack-cloud"
+    license: "Apache-2.0"
+    adapter_id: null
+    trust_tier: "reference"

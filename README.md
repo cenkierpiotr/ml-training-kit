@@ -114,6 +114,7 @@ Domyślnie używaj danych publicznych lub syntetycznych. Nie umieszczaj wrażliw
 
 ## Dokumentacja i przykłady
 
+- [Samouczek dla początkujących (HELP.md)](HELP.md) - wszystkie funkcje paczki prostym językiem, krok po kroku.
 - [Słowniczek pojęć treningu](docs/glossary.md) - 39 haseł od podstaw uczenia po LoRA, QLoRA, GRPO i GGUF.
 - [Przykłady zapytań do selektora](examples/README.md) - 11 scenariuszy JSON: QLoRA na 8/24 GB, DPO, klasyfikacja tekstu, obrazy, tabele, LoRA na CPU, Apple MPS, „nie trenuj”, „nie wynajmuj GPU bez zgody”.
 - [Konfiguracja MCP i bezpieczeństwo](docs/mcp-setup.md) - Hugging Face MCP, lokalny MLflow MCP, opcjonalnie W&B i RunPod.
@@ -238,6 +239,7 @@ By default, use public or synthetic data. Do not place sensitive data in logs, e
 
 ## Documentation and examples
 
+- [Beginner tutorial (HELP.md, in Polish)](HELP.md) - all package features explained step by step in simple language.
 - [Training glossary](docs/glossary.md) - 39 entries from learning basics to LoRA, QLoRA, GRPO, and GGUF.
 - [Selector query examples](examples/README.md) - 11 JSON scenarios: QLoRA on 8/24 GB, DPO, text classification, images, tables, LoRA on CPU, Apple MPS, "do not train", "do not rent a GPU without consent".
 - [MCP setup and security](docs/mcp-setup.md) - Hugging Face MCP, local MLflow MCP, optionally W&B and RunPod.

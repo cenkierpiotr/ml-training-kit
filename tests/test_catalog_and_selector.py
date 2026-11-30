@@ -7,6 +7,8 @@ import yaml
 
 import pytest
 
+from _privacy_terms import private_terms
+
 from mltk.catalog import FAMILIES, MethodCard, get_method, load_catalog
 from mltk.selector import SelectionRequest, SelectionResult, select_training
 
@@ -241,7 +243,7 @@ def test_rules_reference_valid_catalog_methods() -> None:
 
 
 def test_files_have_no_em_dash_or_private_references() -> None:
-    forbidden = ["—", "/config/"]
+    forbidden = ["—", "/config/", *private_terms()]
     files = [
         REPO_ROOT / "catalog" / "methods.yaml",
         REPO_ROOT / "catalog" / "decision_rules.yaml",
@@ -251,7 +253,7 @@ def test_files_have_no_em_dash_or_private_references() -> None:
     for path in files:
         text = path.read_text(encoding="utf-8")
         for token in forbidden:
-            assert token not in text, f"Niedozwolony ciąg {token!r} znaleziony w {path.name}"
+            assert token.lower() not in text.lower(), f"Niedozwolony ciąg {token!r} znaleziony w {path.name}"
 
 
 def test_selector_missing_required_inputs() -> None:
